@@ -76,8 +76,9 @@ test('opening from the relationship graph displays the body before the catalogue
 
 test('saving releases the editor while the catalogue refresh is still pending',async({page})=>{
  await login(page);
- await page.locator('[data-open="1"]').click();
- await expect(page.locator('.rich-document')).toBeVisible();
+ await blank(page,'后台刷新目录的独立测试文档');
+ await setContent(page,'初次保存正文');
+ await save(page);
  await setContent(page,'保存后可以立即导航');
  let release,started;
  const held=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
