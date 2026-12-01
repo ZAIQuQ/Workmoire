@@ -110,11 +110,14 @@ def attention(q, k, v):
             signal.signal(signal.SIGTERM,lambda *_: stopped.set())
             for instance in (server,sharing):
                 threading.Thread(target=instance.serve_forever,daemon=True).start()
+            worker = threading.Thread(target=app.run_share_refresh,args=(stopped,),daemon=True)
+            worker.start()
             print(f'Synthetic browser server ready {server.server_port} {sharing.server_port}',flush=True)
             try:
                 stopped.wait()
             finally:
                 server.shutdown()
                 sharing.shutdown()
+                worker.join(timeout=2)
 
 if __name__=='__main__':main()

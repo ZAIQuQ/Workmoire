@@ -279,6 +279,14 @@ def init_db() -> None:
           updated_at TEXT NOT NULL,
           FOREIGN KEY(parent_id) REFERENCES items(id) ON DELETE SET NULL
         );
+        CREATE TABLE IF NOT EXISTS share_refresh_queue(
+          item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+          revision TEXT NOT NULL,
+          origin TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          retry_at REAL NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_share_refresh_due ON share_refresh_queue(retry_at,item_id);
         CREATE TABLE IF NOT EXISTS files(
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
@@ -403,7 +411,10 @@ def init_db() -> None:
     con.commit()
     con.close()
     if SHARE_DATA_DIR:
-        SharePublisher(Path(SHARE_DATA_DIR)).initialize()
+        try:
+            share_publisher().initialize()
+        except (OSError, sqlite3.Error, RuntimeError) as exc:
+            print("Share store initialization deferred (%s)" % type(exc).__name__, flush=True)
 
 
 def share_publisher():
@@ -412,36 +423,91 @@ def share_publisher():
     return SharePublisher(Path(SHARE_DATA_DIR))
 
 
-def refresh_item_share(item: sqlite3.Row, con: sqlite3.Connection, origin: str) -> None:
-    """Keep an existing public link on the latest saved document revision."""
-    if not SHARE_DATA_DIR:
-        return
-    publisher = share_publisher()
-    if not publisher.latest(item['id']):
-        return
-    native = read_rich_content(item['rich_content'], item['content'])
-    if not native:
-        return
+def referenced_share_files(con: sqlite3.Connection, document: dict, origin: str) -> dict:
+    owner_host = urlparse(origin).netloc
     ids = set()
-    def references(node):
+    pending = [document]
+    while pending:
+        node = pending.pop()
         if node.get('type') == 'codeBlock':
-            return
-        attrs = node.get('attrs', {})
-        candidates = [attrs.get('src', '')] + [mark.get('attrs', {}).get('href', '') for mark in node.get('marks', []) if mark.get('type') == 'link']
+            continue
+        candidates = [node.get('attrs', {}).get('src', '')] + [
+            mark.get('attrs', {}).get('href', '') for mark in node.get('marks', []) if mark.get('type') == 'link'
+        ]
         for candidate in candidates:
             parsed = urlparse(str(candidate))
-            if parsed.netloc and parsed.netloc != urlparse(origin or 'http://' + self_host()).netloc:
+            if parsed.netloc and parsed.netloc != owner_host:
                 continue
             match = re.fullmatch(r'/files/([a-f0-9]{32})', parsed.path)
             if match:
                 ids.add(match[1])
-        for child in node.get('content', []):
-            references(child)
-    references(native['document'])
+        pending.extend(node.get('content', []))
     if len(ids) > 256:
         raise ValueError('单个分享最多包含 256 个附件')
-    files = {row['id']: dict(row) for file_id in ids for row in con.execute("SELECT * FROM files WHERE id=? AND deleted_at=''", (file_id,))}
-    publisher.refresh(dict(item), files, FILES_DIR, origin or 'http://' + self_host())
+    if not ids:
+        return {}
+    placeholders = ','.join('?' for _ in ids)
+    return {row['id']: dict(row) for row in con.execute(
+        f"SELECT * FROM files WHERE deleted_at='' AND id IN ({placeholders})", tuple(ids)
+    )}
+
+
+def queue_share_refresh(con: sqlite3.Connection, item_id: int, revision: str, origin: str) -> None:
+    if SHARE_DATA_DIR:
+        con.execute("""
+            INSERT INTO share_refresh_queue(item_id,revision,origin) VALUES (?,?,?)
+            ON CONFLICT(item_id) DO UPDATE SET revision=excluded.revision,origin=excluded.origin,attempts=0,retry_at=0
+        """, (item_id, revision, origin))
+
+
+def process_share_refresh() -> bool:
+    """Try one due item. A newer save replaces its queue entry."""
+    if not SHARE_DATA_DIR:
+        return False
+    with closing(open_db()) as con:
+        job = con.execute("""
+            SELECT * FROM share_refresh_queue WHERE retry_at<=? ORDER BY retry_at,item_id LIMIT 1
+        """, (time.time(),)).fetchone()
+    if job is None:
+        return False
+    item_id = job['item_id']
+    try:
+        publisher = share_publisher()
+        if not (publisher.root / 'published.db').is_file():
+            publisher.initialize()
+        expected = publisher.publication_revision(item_id)
+        if expected:
+            with closing(open_db()) as con:
+                con.execute('BEGIN')
+                item = con.execute("SELECT * FROM items WHERE id=? AND deleted_at=''", (item_id,)).fetchone()
+                native = read_rich_content(item['rich_content'], item['content']) if item else None
+                if native and expected[1] != item['updated_at']:
+                    files = referenced_share_files(con, native['document'], job['origin'])
+                else:
+                    native = None
+            if native:
+                publisher.publish(dict(item), files, FILES_DIR, 0, job['origin'], expected_publication=expected)
+    except Exception as exc:
+        print("Share refresh deferred (%s)" % type(exc).__name__, flush=True)
+        delay = min(300, 2 ** min(job['attempts'] + 1, 9))
+        with closing(open_db()) as con, con:
+            con.execute("""
+                UPDATE share_refresh_queue SET attempts=attempts+1,retry_at=? WHERE item_id=? AND revision=?
+            """, (time.time() + delay, item_id, job['revision']))
+    else:
+        with closing(open_db()) as con, con:
+            con.execute("DELETE FROM share_refresh_queue WHERE item_id=? AND revision=?", (item_id, job['revision']))
+    return True
+
+
+def run_share_refresh(stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            if process_share_refresh():
+                continue
+        except (OSError, sqlite3.Error) as exc:
+            print("Share queue unavailable (%s)" % type(exc).__name__, flush=True)
+        stop.wait(0.5)
 
 
 def self_host():
@@ -1849,7 +1915,10 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                     if not con.execute("SELECT 1 FROM items WHERE id=? AND deleted_at=''", (item_id,)).fetchone():
                         self.error('文档不存在', 404)
                         return
-                self.json_response({'share':share_publisher().latest(item_id),'public_base_url':SHARE_PUBLIC_URL,'port':SHARE_PORT})
+                    queued = con.execute("SELECT attempts FROM share_refresh_queue WHERE item_id=?", (item_id,)).fetchone()
+                share = share_publisher().latest(item_id)
+                sync = ('retrying' if queued['attempts'] else 'queued') if share and queued else 'current'
+                self.json_response({'share':share,'sync':sync,'public_base_url':SHARE_PUBLIC_URL,'port':SHARE_PORT})
             except Exception as exc:
                 self.request_error(exc, '分享暂时不可用', 503)
             return
@@ -2577,6 +2646,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                     tuple(revision[field] for field in REVISION_FIELDS) + (stamp, item_id),
                 )
                 cache_catalogue_body(con, item_id, revision["content"], revision["rich_content"])
+                queue_share_refresh(con, item_id, stamp, self.headers.get('Origin','') or 'http://' + self.headers.get('Host',''))
                 log_activity(con, "restore_revision", "item", item_id, "恢复历史版本 · " + revision["title"])
                 restored = con.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
             self.json_response({"item": as_item(restored)})
@@ -2729,8 +2799,8 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                     return
                 payload = parse_json_bounded(self, 4096)
                 item_id = int(share_match[1]); publisher = share_publisher()
-                with closing(open_db()) as con:
-                    con.execute('BEGIN')
+                with closing(open_db()) as con, con:
+                    con.execute('BEGIN IMMEDIATE')
                     item = con.execute("SELECT * FROM items WHERE id=? AND deleted_at=''", (item_id,)).fetchone()
                     if not item:
                         self.error('文档不存在', 404)
@@ -2744,21 +2814,10 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                         native = read_rich_content(item['rich_content'], item['content'])
                         if not native:
                             raise ValueError('请先在编辑器保存文档，再生成分享链接')
-                        ids = set()
-                        def references(node):
-                            if node.get('type')=='codeBlock': return
-                            attrs = node.get('attrs', {})
-                            candidates = [attrs.get('src','')] + [mark.get('attrs',{}).get('href','') for mark in node.get('marks',[]) if mark.get('type')=='link']
-                            for candidate in candidates:
-                                parsed = urlparse(str(candidate))
-                                if parsed.netloc and parsed.netloc != urlparse(origin or 'http://'+self.headers.get('Host','')).netloc: continue
-                                match = re.fullmatch(r'/files/([a-f0-9]{32})', parsed.path)
-                                if match: ids.add(match[1])
-                            for child in node.get('content', []): references(child)
-                        references(native['document'])
-                        if len(ids)>256: raise ValueError('单个分享最多包含 256 个附件')
-                        files = {row['id']:dict(row) for file_id in ids for row in con.execute("SELECT * FROM files WHERE id=? AND deleted_at=''", (file_id,))}
-                        result = publisher.publish(dict(item), files, FILES_DIR, payload.get('days',7), origin or 'http://'+self.headers.get('Host',''), payload.get('password_required',True))
+                        owner_origin = origin or 'http://' + self.headers.get('Host', '')
+                        files = referenced_share_files(con, native['document'], owner_origin)
+                        result = publisher.publish(dict(item), files, FILES_DIR, payload.get('days',7), owner_origin, payload.get('password_required',True))
+                        con.execute("DELETE FROM share_refresh_queue WHERE item_id=?", (item_id,))
                 self.json_response({'share':result,'public_base_url':SHARE_PUBLIC_URL,'port':SHARE_PORT})
             except Exception as exc:
                 self.request_error(exc, '分享暂时不可用，请稍后重试', 503)
@@ -3595,13 +3654,11 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                         )
                         if data["content"] != exists["content"] or data["rich_content"] != exists["rich_content"]:
                             cache_catalogue_body(con, item_id, data["content"], data["rich_content"])
+                        queue_share_refresh(con, item_id, stamp, self.headers.get('Origin','') or 'http://' + self.headers.get('Host',''))
                         log_activity(con, "update", "item", item_id, data["title"])
                         row = con.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
                     else:
                         row = exists
-                if changed and SHARE_DATA_DIR:
-                    with closing(open_db()) as share_con:
-                        refresh_item_share(row, share_con, self.headers.get('Origin','') or 'http://' + self.headers.get('Host',''))
                 self.json_response({"item": as_item(row)})
             except Exception as exc:
                 self.request_error(exc)
@@ -3719,7 +3776,18 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
 def main() -> None:
     init_db()
     print("workmoire listening on %s:%s, data=%s" % (HOST, PORT, DATA_DIR), flush=True)
-    WorkspaceHTTPServer((HOST, PORT), WorkspaceHandler).serve_forever()
+    stop = threading.Event()
+    with WorkspaceHTTPServer((HOST, PORT), WorkspaceHandler) as server:
+        worker = None
+        if SHARE_DATA_DIR:
+            worker = threading.Thread(target=run_share_refresh, args=(stop,), daemon=True)
+            worker.start()
+        try:
+            server.serve_forever()
+        finally:
+            stop.set()
+            if worker:
+                worker.join(timeout=1)
 
 
 if __name__ == "__main__":

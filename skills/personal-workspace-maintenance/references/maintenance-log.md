@@ -206,3 +206,7 @@ changes belong in normal commit history.
 ## 2026-11-24
 
 - Verified the same autosave focus race across two releases. Use observable focus, editor state and persisted content in the regression. Let the OS assign browser-test ports, run CI suites in parallel, and require one successful main run per release before deployment.
+
+## 2026-12-01
+
+- Reproduced a failed public refresh after a successful private save. Verify the transactional refresh queue, recovery after a transient failure, revision restores, and invalidated share identities when changing live publication.

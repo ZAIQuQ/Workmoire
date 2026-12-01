@@ -23,7 +23,12 @@ replaced. Changing validity counts from the time of the change. A reader reloads
 the link to receive the latest saved version; an already open reader may need to
 reload after a publication update.
 
-When the document is saved, an existing link is refreshed in place with the new正文 and referenced attachment set; its URL, password, expiry and protection mode stay unchanged.
+The owner database queues synchronization when a document is saved or a
+revision is restored. The background worker retries failures and coalesces
+pending updates for the same document. The share panel shows pending or
+retrying status while the reader sees the last published version. The queue
+survives a process restart. Revoking or replacing a link invalidates any
+prepared refresh for that link.
 
 Changing **密码保护** on an existing share saves immediately and keeps the link
 and snapshot. Re-enabling protection generates a fresh password and invalidates

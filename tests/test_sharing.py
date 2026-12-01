@@ -67,6 +67,7 @@ class SharingTests(unittest.TestCase):
         status,body,_=self.public_request(share['path']+'/document');self.assertEqual(status,200);self.assertIn(item['content'],body.decode());self.assertNotIn('owner_item_id',body.decode());self.assertEqual(json.loads(body)['rich_content']['document']['attrs']['bodyFont'],'serif')
         changed={**item,'content':'New saved text is now public','rich_content':{'version':1,'document':{'type':'doc','content':[{'type':'paragraph','content':[{'type':'text','text':'New saved text is now public'}]}]}},'base_updated_at':item['updated_at']}
         self.assertEqual(self.request('/api/items/'+str(item['id']),'PUT',changed)[0],200)
+        self.assertTrue(app.process_share_refresh())
         refreshed=SharePublisher(self.root).latest(item['id']);self.assertEqual(refreshed['path'],share['path']);self.assertEqual(refreshed['password'],share['password']);self.assertEqual(refreshed['source_updated_at'],json.loads(self.request('/api/items/'+str(item['id']))[1])['item']['updated_at'])
         self.assertIn('New saved text is now public',self.public_request(share['path']+'/document')[1].decode())
         self.assertEqual(self.request('/api/items/'+str(item['id'])+'/share','POST',{'days':2,'base_updated_at':item['updated_at']})[0],409)
@@ -78,8 +79,55 @@ class SharingTests(unittest.TestCase):
         original=json.loads(self.public_request(share['path']+'/document')[1]);old_media=original['rich_content']['document']['content'][1]['attrs']['src'];
         changed={**item,'content':'After saved update','rich_content':{'version':1,'document':{'type':'doc','content':[{'type':'paragraph','content':[{'type':'text','text':'After saved update'}]}]}},'base_updated_at':item['updated_at']}
         self.assertEqual(self.request('/api/items/'+str(item['id']),'PUT',changed)[0],200)
+        self.assertTrue(app.process_share_refresh())
         refreshed=SharePublisher(self.root).latest(item['id']);self.assertEqual(refreshed['path'],share['path']);self.assertEqual(refreshed['password'],share['password']);self.assertEqual(refreshed['days'],30);self.assertEqual(self.public_request(share['path']+'/document')[0],200);self.assertIn('After saved update',self.public_request(share['path']+'/document')[1].decode());self.assertEqual(self.public_request(old_media)[0],404)
         with publication_connection(self.root) as con:self.assertEqual(con.execute('SELECT COUNT(*) FROM shares WHERE owner_item_id=? AND revoked_at=0',(item['id'],)).fetchone()[0],1)
+
+    def test_share_refresh_survives_failure_and_restoring_a_revision(self):
+        item = self.create(text="Originally published")
+        share = self.publish(item, password_required=False)
+        url = f"/api/items/{item['id']}"
+        document = share['path'] + '/document'
+        native = {'version': 1, 'document': {'type': 'doc', 'content': [
+            {'type': 'paragraph', 'content': [{'type': 'text', 'text': 'New saved body'}]},
+        ]}}
+        with patch.object(SharePublisher, 'publish', side_effect=OSError('synthetic outage')) as publish:
+            status, body, _ = self.request(url, 'PUT', {
+                **item, 'content': 'New saved body', 'rich_content': native,
+                'base_updated_at': item['updated_at'],
+            })
+            self.assertEqual(status, 200)
+            saved = json.loads(body)['item']
+            self.assertEqual(saved['content'], 'New saved body')
+            publish.assert_not_called()
+            self.assertTrue(app.process_share_refresh())
+        self.assertEqual(json.loads(self.request(url + '/share')[1])['sync'], 'retrying')
+        self.assertIn(b'Originally published', self.public_request(document)[1])
+        with app.open_db() as con:
+            con.execute("UPDATE share_refresh_queue SET retry_at=0 WHERE item_id=?", (item['id'],))
+        self.assertTrue(app.process_share_refresh())
+        self.assertIn(b'New saved body', self.public_request(document)[1])
+        self.assertEqual(json.loads(self.request(url + '/share')[1])['sync'], 'current')
+        # Content refresh does not invalidate a separate share settings edit.
+        updated_share = self.change(saved, share, 'expiry', days=30)
+        revision = json.loads(self.request(url + '/revisions?view=summary')[1])['revisions'][0]
+        self.assertEqual(self.request(url + f"/revisions/{revision['id']}/restore", 'POST', {})[0], 200)
+        self.assertTrue(app.process_share_refresh())
+        self.assertIn(b'Originally published', self.public_request(document)[1])
+        self.assertEqual(self.publisher.latest(item['id'])['expires_at'], updated_share['expires_at'])
+
+    def test_a_prepared_refresh_cannot_resurrect_a_revoked_or_replaced_link(self):
+        item = self.create()
+        share = self.publish(item, password_required=False)
+        expected = self.publisher.publication_revision(item['id'])
+        self.change(item, share, 'revoke')
+        with app.open_db() as con:
+            saved = dict(con.execute("SELECT * FROM items WHERE id=?", (item['id'],)).fetchone())
+        self.assertIsNone(self.publisher.publish(saved, {}, app.FILES_DIR, 0, expected_publication=expected))
+        self.assertIsNone(self.publisher.latest(item['id']))
+        replacement = self.publish(item, password_required=True)
+        self.assertIsNone(self.publisher.publish(saved, {}, app.FILES_DIR, 0, expected_publication=expected))
+        self.assertEqual(self.publisher.latest(item['id']), replacement)
 
     def test_public_links_allow_anonymous_pdf_reading_and_keep_expiry_revocation_and_backups(self):
         source=self.fixture_file('open.pdf',b'%PDF-1.4 public synthetic bytes','application/pdf')

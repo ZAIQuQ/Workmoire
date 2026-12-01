@@ -2,6 +2,20 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.19.0] — 2026-12-01
+
+- 保存正文和恢复历史版本会在同一数据库事务中登记分享同步。后台合并同一文档的更新，服务重启后继续处理，临时故障会自动重试。
+- 分享面板区分正文已保存、分享同步中和同步重试。同步使用已有分享，撤销或替换链接后，旧的同步任务会被丢弃。
+- 统一计算分享引用的附件集合，并用一次查询读取附件信息。分享内容同步与链接设置使用各自的版本判断。
+
+见[使用说明](docs/user-guide.md)与[文档分享](docs/document-sharing.md)。
+
+### English
+
+- Queue publication updates in the same transaction as document saves and revision restores. The background worker coalesces updates and retries them across restarts.
+- Show pending and retrying publication status in the share dialog. Discard a prepared refresh when its link has been revoked or replaced.
+- Use one attachment lookup for explicit publication and its background updates. Track share settings separately from published document revisions.
+
 ## [1.18.2] — 2026-12-01
 
 - 登录和目录独立于编辑器启动。首次打开文档时并行获取正文与编辑器，后续切换文档复用已加载的编辑器。
