@@ -5,6 +5,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -83,6 +84,41 @@ class PaginationHttpTests(unittest.TestCase):
         self.assertTrue(summary["content_preview"].startswith("- [ ] First task"))
         detail = self.request("/api/items/%d" % item["id"])["item"]
         self.assertEqual(detail["content"], content)
+
+    def test_catalogue_projection_backfills_and_tracks_body_changes(self):
+        content = "- [ ] Legacy task"
+        stamp = app.utc_now()
+        with closing(app.open_db()) as con, con:
+            item_id = con.execute(
+                "INSERT INTO items(kind,title,content,created_at,updated_at) VALUES (?,?,?,?,?)",
+                ("note", "Legacy fixture", content, stamp, stamp),
+            ).lastrowid
+        app.init_db()
+        item_url = f"/api/items/{item_id}"
+        self.assertEqual(self.request("/api/items")["items"][0]["task_done"], 0)
+        body = "- [ ] First task\n- [ ] Second task"
+        paragraph = {"type": "paragraph", "content": [{"type": "text", "text": "Native task"}]}
+        native = {"version": 1, "document": {"type": "doc", "content": [
+            {"type": "taskList", "content": [
+                {"type": "taskItem", "attrs": {"checked": True}, "content": [paragraph]},
+            ]},
+        ]}}
+        self.request(item_url, "PUT", {"kind": "note", "title": "Native fixture", "content": body, "rich_content": native})
+        with closing(app.open_db()) as con:
+            row = con.execute(app.CATALOGUE_SELECT + " WHERE i.id=?", (item_id,)).fetchone()
+        self.assertIsNone(row["content"])
+        self.assertIsNone(row["rich_content"])
+        self.assertEqual((row["task_total"], row["task_done"]), (1, 1))
+        revision = self.request(item_url + "/revisions?view=summary")["revisions"][0]
+        self.request(item_url + f"/revisions/{revision['id']}/restore", "POST", {})
+        self.assertEqual(self.request("/api/items")["items"][0]["content_preview"], content)
+        # A rolled-back server may still update the Markdown directly.
+        with closing(app.open_db()) as con, con:
+            con.execute("UPDATE items SET content=? WHERE id=?", ("- [x] Legacy edit", item_id))
+            self.assertIsNone(con.execute("SELECT item_id FROM item_catalogue WHERE item_id=?", (item_id,)).fetchone())
+        summary = self.request("/api/items")["items"][0]
+        self.assertEqual((summary["content_preview"], summary["task_done"]), ("- [x] Legacy edit", 1))
+        self.assertNotIn("rich_content", summary)
 
     def test_candidate_and_tag_endpoints_are_bounded_and_searchable(self):
         parent = self.request("/api/items", "POST", {"kind": "project", "title": "Candidate parent", "tags": "research"}, status=201)["item"]

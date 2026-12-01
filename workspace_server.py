@@ -398,6 +398,7 @@ def init_db() -> None:
                 continue
             con.execute("UPDATE %s SET entry_date=? WHERE id=?" % table, (recovered, row["id"]))
     bug_reports.init_schema(con)
+    init_catalogue(con)
     con.commit()
     con.close()
     if SHARE_DATA_DIR:
@@ -915,35 +916,84 @@ def as_item(row: sqlite3.Row) -> dict:
     return result
 
 
-def as_item_summary(row: sqlite3.Row) -> dict:
-    """Serialize an item for archive lists without sending its full body.
-
-    Item lists are fetched repeatedly while navigating the workspace and are
-    also used to populate parent/relationship selectors. Returning the full
-    Markdown body for every row makes those requests grow with the archive's
-    total text size. Keep a short preview and task counters for list UI while
-    leaving the complete body to the authenticated item-detail endpoint.
-    """
-    result = {key: row[key] for key in row.keys() if key not in {"content", "rich_content"}}
-    result["tags"] = effective_tags(result.get("tags", ""), result.get("kind", ""))
-    result["tags_list"] = [x for x in result["tags"].split(",") if x]
-    content = str(row["content"] or "") if "content" in row.keys() else ""
-    native = read_rich_content(row["rich_content"], content) if "rich_content" in row.keys() else None
-    if native:
-        pending = [native["document"]]
+def catalogue_body(content: str, rich_content: str) -> tuple[str, int, int]:
+    native = read_rich_content(rich_content, content)
+    document = native.get("document") if native else None
+    if isinstance(document, dict):
+        pending = [document]
         total = done = 0
         while pending:
             node = pending.pop()
+            if not isinstance(node, dict):
+                continue
             if node.get("type") == "taskItem":
                 total += 1
-                done += bool(node.get("attrs", {}).get("checked"))
-            pending.extend(node.get("content", []))
-        result["task_total"], result["task_done"] = total, done
+                attrs = node.get("attrs")
+                done += isinstance(attrs, dict) and bool(attrs.get("checked"))
+            children = node.get("content")
+            if isinstance(children, list):
+                pending.extend(children)
     else:
         task_lines = re.findall(r"^\s*[-+*] \[([ xX])\] .+$", content, re.MULTILINE)
-        result["task_total"] = len(task_lines)
-        result["task_done"] = sum(mark.lower() == "x" for mark in task_lines)
-    result["content_preview"] = content[:280] + ("…" if len(content) > 280 else "")
+        total = len(task_lines)
+        done = sum(mark.lower() == "x" for mark in task_lines)
+    return content[:280] + ("…" if len(content) > 280 else ""), total, done
+
+
+def cache_catalogue_body(con: sqlite3.Connection, item_id: int, content: str, rich_content: str) -> None:
+    con.execute(
+        "INSERT OR REPLACE INTO item_catalogue(item_id, content_preview, task_total, task_done) VALUES (?, ?, ?, ?)",
+        (item_id, *catalogue_body(content, rich_content)),
+    )
+
+
+def init_catalogue(con: sqlite3.Connection) -> None:
+    if not con.in_transaction:
+        con.execute("BEGIN IMMEDIATE")
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS item_catalogue(
+            item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+            content_preview TEXT NOT NULL, task_total INTEGER NOT NULL, task_done INTEGER NOT NULL
+        )
+    """)
+    # An older writer can still edit items after rollback. Invalidate its stale summary atomically.
+    con.execute("""
+        CREATE TRIGGER IF NOT EXISTS invalidate_item_catalogue_body
+        AFTER UPDATE OF content, rich_content ON items
+        WHEN NEW.content IS NOT OLD.content OR NEW.rich_content IS NOT OLD.rich_content
+        BEGIN
+            DELETE FROM item_catalogue WHERE item_id = OLD.id;
+        END
+    """)
+    missing = con.execute("""
+        SELECT i.id, i.content, i.rich_content FROM items i
+        LEFT JOIN item_catalogue c ON c.item_id=i.id WHERE c.item_id IS NULL
+    """)
+    for row in missing:
+        cache_catalogue_body(con, row["id"], row["content"], row["rich_content"])
+
+
+CATALOGUE_SUMMARY_COLUMNS = """
+    i.id, i.kind, i.title, i.summary, i.tags, i.status, i.priority,
+    i.due_date, i.entry_date, i.parent_id, i.pinned, i.deleted_at, i.created_at, i.updated_at,
+    c.content_preview, c.task_total, c.task_done,
+    CASE WHEN c.item_id IS NULL THEN i.rich_content END AS rich_content
+"""
+CATALOGUE_SELECT = f"""
+    SELECT {CATALOGUE_SUMMARY_COLUMNS}, CASE WHEN c.item_id IS NULL THEN i.content END AS content
+    FROM items i LEFT JOIN item_catalogue c ON c.item_id=i.id
+"""
+
+
+def as_item_summary(row: sqlite3.Row) -> dict:
+    """Return the catalogue projection. Compute missing summaries for older writers."""
+    result = dict(row)
+    content = result.pop("content", None) or ""
+    rich_content = result.pop("rich_content", None) or ""
+    result["tags"] = effective_tags(result.get("tags", ""), result.get("kind", ""))
+    result["tags_list"] = [x for x in result["tags"].split(",") if x]
+    if result.get("content_preview") is None:
+        result["content_preview"], result["task_total"], result["task_done"] = catalogue_body(content, rich_content)
     return result
 
 
@@ -1049,9 +1099,11 @@ def imported_timestamp(value: object, field: str) -> str:
 
 def linked_items(con: sqlite3.Connection, item_id: int) -> list[dict]:
     rows = con.execute(
-        """
-        SELECT i.* FROM item_links l
+        f"""
+        SELECT {CATALOGUE_SUMMARY_COLUMNS}, CASE WHEN c.item_id IS NULL THEN i.content END AS content
+        FROM item_links l
         JOIN items i ON i.id = CASE WHEN l.source_id=? THEN l.target_id ELSE l.source_id END
+        LEFT JOIN item_catalogue c ON c.item_id=i.id
         WHERE (l.source_id=? OR l.target_id=?) AND i.deleted_at=''
         ORDER BY i.pinned DESC, i.updated_at DESC
         """,
@@ -1617,11 +1669,11 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             con = open_db()
             counts = {row["kind"]: row["count"] for row in con.execute("SELECT kind, COUNT(*) AS count FROM items WHERE deleted_at='' GROUP BY kind")}
             status_counts = {row["status"]: row["count"] for row in con.execute("SELECT status, COUNT(*) AS count FROM items WHERE deleted_at='' GROUP BY status")}
-            inbox = [as_item_summary(row) for row in con.execute("SELECT * FROM items WHERE deleted_at='' AND status='inbox' ORDER BY pinned DESC, updated_at DESC LIMIT 8")]
-            recent = [as_item_summary(row) for row in con.execute("SELECT * FROM items WHERE deleted_at='' ORDER BY pinned DESC, updated_at DESC LIMIT 8")]
-            pinned = [as_item_summary(row) for row in con.execute("SELECT * FROM items WHERE deleted_at='' AND pinned=1 ORDER BY updated_at DESC LIMIT 6")]
-            overdue = [as_item_summary(row) for row in con.execute("SELECT * FROM items WHERE deleted_at='' AND due_date != '' AND due_date < ? AND status != 'done' ORDER BY due_date ASC, updated_at DESC LIMIT 8", (today,))]
-            upcoming = [as_item_summary(row) for row in con.execute("SELECT * FROM items WHERE deleted_at='' AND due_date != '' AND due_date >= ? AND status != 'done' ORDER BY due_date ASC, updated_at DESC LIMIT 8", (today,))]
+            inbox = [as_item_summary(row) for row in con.execute(CATALOGUE_SELECT + " WHERE deleted_at='' AND status='inbox' ORDER BY pinned DESC, updated_at DESC LIMIT 8")]
+            recent = [as_item_summary(row) for row in con.execute(CATALOGUE_SELECT + " WHERE deleted_at='' ORDER BY pinned DESC, updated_at DESC LIMIT 8")]
+            pinned = [as_item_summary(row) for row in con.execute(CATALOGUE_SELECT + " WHERE deleted_at='' AND pinned=1 ORDER BY updated_at DESC LIMIT 6")]
+            overdue = [as_item_summary(row) for row in con.execute(CATALOGUE_SELECT + " WHERE deleted_at='' AND due_date != '' AND due_date < ? AND status != 'done' ORDER BY due_date ASC, updated_at DESC LIMIT 8", (today,))]
+            upcoming = [as_item_summary(row) for row in con.execute(CATALOGUE_SELECT + " WHERE deleted_at='' AND due_date != '' AND due_date >= ? AND status != 'done' ORDER BY due_date ASC, updated_at DESC LIMIT 8", (today,))]
             activity = [dict(row) for row in con.execute("SELECT * FROM activity ORDER BY created_at DESC LIMIT 8")]
             file_bytes = con.execute("SELECT COALESCE(SUM(size),0) FROM files WHERE deleted_at='' ").fetchone()[0]
             trash_counts = {
@@ -1643,21 +1695,21 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7 * 86400))
             con = open_db()
             inbox = [as_item_summary(row) for row in con.execute(
-                "SELECT * FROM items WHERE deleted_at='' AND status='inbox' "
+                CATALOGUE_SELECT + " WHERE deleted_at='' AND status='inbox' "
                 "ORDER BY pinned DESC, priority DESC, updated_at DESC LIMIT 12"
             )]
             overdue = [as_item_summary(row) for row in con.execute(
-                "SELECT * FROM items WHERE deleted_at='' AND status!='inbox' AND status!='done' "
+                CATALOGUE_SELECT + " WHERE deleted_at='' AND status!='inbox' AND status!='done' "
                 "AND due_date != '' AND due_date < ? ORDER BY due_date ASC, priority DESC, updated_at DESC LIMIT 12",
                 (today,),
             )]
             today_items = [as_item_summary(row) for row in con.execute(
-                "SELECT * FROM items WHERE deleted_at='' AND status!='inbox' AND status!='done' "
+                CATALOGUE_SELECT + " WHERE deleted_at='' AND status!='inbox' AND status!='done' "
                 "AND due_date = ? ORDER BY priority DESC, updated_at DESC LIMIT 12",
                 (today,),
             )]
             stale = [as_item_summary(row) for row in con.execute(
-                "SELECT * FROM items WHERE deleted_at='' AND status='active' AND due_date='' "
+                CATALOGUE_SELECT + " WHERE deleted_at='' AND status='active' AND due_date='' "
                 "AND updated_at < ? ORDER BY updated_at ASC LIMIT 12",
                 (cutoff,),
             )]
@@ -1789,7 +1841,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             con = open_db()
             total = con.execute("SELECT COUNT(*) FROM items WHERE deleted_at='' AND due_date >= ? AND due_date < ?", (first_day.isoformat(), next_first.isoformat())).fetchone()[0]
             items = [as_item_summary(row) for row in con.execute(
-                "SELECT * FROM items WHERE deleted_at='' AND due_date >= ? AND due_date < ? "
+                CATALOGUE_SELECT + " WHERE deleted_at='' AND due_date >= ? AND due_date < ? "
                 "ORDER BY due_date ASC, pinned DESC, priority DESC, updated_at DESC LIMIT ? OFFSET ?",
                 (first_day.isoformat(), next_first.isoformat(), limit, offset),
             )]
@@ -1866,7 +1918,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             con = open_db()
             item_total = con.execute("SELECT COUNT(*) FROM items WHERE deleted_at!=''").fetchone()[0]
             file_total = con.execute("SELECT COUNT(*) FROM files WHERE deleted_at!=''").fetchone()[0]
-            items = [as_item_summary(row) for row in con.execute("SELECT * FROM items WHERE deleted_at!='' ORDER BY deleted_at DESC, id DESC LIMIT 200 OFFSET ?", (item_offset,))]
+            items = [as_item_summary(row) for row in con.execute(CATALOGUE_SELECT + " WHERE deleted_at!='' ORDER BY deleted_at DESC, id DESC LIMIT 200 OFFSET ?", (item_offset,))]
             files = [dict(row) for row in con.execute("SELECT id,name,size,content_type,item_id,created_at,deleted_at FROM files WHERE deleted_at!='' ORDER BY deleted_at DESC, id DESC LIMIT 200 OFFSET ?", (file_offset,))]
             con.close()
             self.json_response({"items": items, "files": files, "totals": {"items": item_total, "files": file_total}, "offsets": {"items": item_offset, "files": file_offset}, "next_offsets": {"items": item_offset + len(items) if item_offset + len(items) < item_total else None, "files": file_offset + len(files) if file_offset + len(files) < file_total else None}})
@@ -1920,7 +1972,9 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 score_values.extend([pattern, pattern, pattern, pattern])
             item_score = " + ".join(item_score_parts)
             item_rows = con.execute(
-                "SELECT * FROM items WHERE %s ORDER BY (%s) DESC, pinned DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?" % (item_where, item_score),
+                f"SELECT {CATALOGUE_SUMMARY_COLUMNS}, i.content FROM items i "
+                "LEFT JOIN item_catalogue c ON c.item_id=i.id "
+                f"WHERE {item_where} ORDER BY ({item_score}) DESC, pinned DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?",
                 item_values + score_values + [limit, offset],
             ).fetchall()
             items = []
@@ -2111,7 +2165,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 clauses.append("(pinned < ? OR (pinned=? AND updated_at < ?) OR (pinned=? AND updated_at=? AND id < ?))")
                 values.extend([pinned, pinned, updated_at, pinned, updated_at, item_id])
             where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-            rows = con.execute("SELECT * FROM items%s ORDER BY %s LIMIT ?" % (where, order), values + [limit + 1]).fetchall()
+            rows = con.execute(f"{CATALOGUE_SELECT}{where} ORDER BY {order} LIMIT ?", values + [limit + 1]).fetchall()
             has_more = len(rows) > limit
             rows = rows[:limit]
             con.close()
@@ -2449,6 +2503,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                     "UPDATE items SET kind=?,title=?,summary=?,content=?,rich_content=?,tags=?,status=?,priority=?,due_date=?,entry_date=?,parent_id=?,pinned=?,updated_at=? WHERE id=?",
                     tuple(revision[field] for field in REVISION_FIELDS) + (stamp, item_id),
                 )
+                cache_catalogue_body(con, item_id, revision["content"], revision["rich_content"])
                 log_activity(con, "restore_revision", "item", item_id, "恢复历史版本 · " + revision["title"])
                 restored = con.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
             self.json_response({"item": as_item(restored)})
@@ -3164,6 +3219,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                         (data["kind"], data["title"], data["summary"], data["content"], data["rich_content"], data["tags"], data["status"], data["priority"], data["due_date"], data["entry_date"], data["parent_id"], data["pinned"], "", stamp, stamp),
                     )
                     item_id = cursor.lastrowid
+                    cache_catalogue_body(con, item_id, data["content"], data["rich_content"])
                     if key_hash:
                         con.execute('INSERT INTO document_creations VALUES(?,?,?)',(key_hash,item_id,stamp))
                     log_activity(con, "create", "item", item_id, data["title"])
@@ -3389,6 +3445,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             row = con.execute("SELECT content,rich_content FROM items WHERE id=?", (item_id,)).fetchone()
             content, native = remap_references(row["content"], row["rich_content"], item_ids, file_ids)
             con.execute("UPDATE items SET content=?,rich_content=? WHERE id=?", (content, native, item_id))
+            cache_catalogue_body(con, item_id, content, native)
             for revision in con.execute("SELECT id,content,rich_content FROM item_revisions WHERE item_id=?", (item_id,)).fetchall():
                 content, native = remap_references(revision["content"], revision["rich_content"], item_ids, file_ids)
                 con.execute("UPDATE item_revisions SET content=?,rich_content=? WHERE id=?", (content, native, revision["id"]))
@@ -3463,6 +3520,8 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                             "UPDATE items SET kind=?,title=?,summary=?,content=?,rich_content=?,tags=?,status=?,priority=?,due_date=?,entry_date=?,parent_id=?,pinned=?,updated_at=? WHERE id=?",
                             (data["kind"], data["title"], data["summary"], data["content"], data["rich_content"], data["tags"], data["status"], data["priority"], data["due_date"], data["entry_date"], data["parent_id"], data["pinned"], stamp, item_id),
                         )
+                        if data["content"] != exists["content"] or data["rich_content"] != exists["rich_content"]:
+                            cache_catalogue_body(con, item_id, data["content"], data["rich_content"])
                         log_activity(con, "update", "item", item_id, data["title"])
                         row = con.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
                     else:

@@ -2,6 +2,16 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.17.1] — 2026-12-01
+
+- 文档目录、关联列表和回收站使用预先计算的正文预览与待办统计。打开列表时直接读取这些字段，旧文档会在启动时补齐。
+
+见[使用说明](docs/user-guide.md)。
+
+### English
+
+- Store document previews and task counts when the body is saved. The catalogue, related items and trash read the resulting summaries. Existing documents are backfilled on startup.
+
 ## [1.17.0] — 2026-12-01
 
 - 每篇保存的文档都有独立地址。链接支持新标签页、刷新、登录后恢复和浏览器前进后退。
