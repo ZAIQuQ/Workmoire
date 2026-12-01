@@ -399,6 +399,7 @@ def init_db() -> None:
             con.execute("UPDATE %s SET entry_date=? WHERE id=?" % table, (recovered, row["id"]))
     bug_reports.init_schema(con)
     init_catalogue(con)
+    init_item_search(con)
     con.commit()
     con.close()
     if SHARE_DATA_DIR:
@@ -971,6 +972,75 @@ def init_catalogue(con: sqlite3.Connection) -> None:
     """)
     for row in missing:
         cache_catalogue_body(con, row["id"], row["content"], row["rich_content"])
+
+
+ITEM_SEARCH_TRIGGERS = {
+    "item_search_insert": """
+        AFTER INSERT ON items WHEN NEW.deleted_at=''
+        BEGIN
+            INSERT INTO item_search(rowid,title,summary,content,tags)
+            VALUES (NEW.id,NEW.title,NEW.summary,NEW.content,NEW.tags);
+        END
+    """,
+    "item_search_update": """
+        AFTER UPDATE OF title,summary,content,tags,deleted_at ON items
+        WHEN NEW.title IS NOT OLD.title OR NEW.summary IS NOT OLD.summary
+          OR NEW.content IS NOT OLD.content OR NEW.tags IS NOT OLD.tags
+          OR (NEW.deleted_at='') IS NOT (OLD.deleted_at='')
+        BEGIN
+            INSERT INTO item_search(item_search,rowid,title,summary,content,tags)
+            SELECT 'delete',OLD.id,OLD.title,OLD.summary,OLD.content,OLD.tags WHERE OLD.deleted_at='';
+            INSERT INTO item_search(rowid,title,summary,content,tags)
+            SELECT NEW.id,NEW.title,NEW.summary,NEW.content,NEW.tags WHERE NEW.deleted_at='';
+        END
+    """,
+    "item_search_delete": """
+        AFTER DELETE ON items WHEN OLD.deleted_at=''
+        BEGIN
+            INSERT INTO item_search(item_search,rowid,title,summary,content,tags)
+            VALUES ('delete',OLD.id,OLD.title,OLD.summary,OLD.content,OLD.tags);
+        END
+    """,
+}
+
+
+def init_item_search(con: sqlite3.Connection) -> None:
+    """Build the private substring index on SQLite builds that support it."""
+    con.execute("""
+        CREATE VIEW IF NOT EXISTS active_item_search AS
+        SELECT id,title,summary,content,tags FROM items WHERE deleted_at=''
+    """)
+    try:
+        con.execute("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS item_search USING fts5(
+                title, summary, content, tags, content=active_item_search,
+                content_rowid=id, tokenize='trigram'
+            )
+        """)
+        con.execute("SELECT rowid FROM item_search WHERE item_search MATCH 'xyz' LIMIT 1").fetchone()
+    except sqlite3.OperationalError as exc:
+        if not any(error in str(exc).lower() for error in ("no such module", "no such tokenizer")):
+            raise
+        for trigger in ITEM_SEARCH_TRIGGERS:
+            con.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+        return
+
+    triggers = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+    if not ITEM_SEARCH_TRIGGERS.keys() <= triggers:
+        con.execute("INSERT INTO item_search(item_search) VALUES ('rebuild')")
+        for name, definition in ITEM_SEARCH_TRIGGERS.items():
+            con.execute(f"CREATE TRIGGER IF NOT EXISTS {name} {definition}")
+
+
+def restrict_search_candidates(con: sqlite3.Connection, terms: list[str], clauses: list[str], values: list) -> None:
+    # Use only terms that are necessary matches under the existing LIKE rules.
+    # The indexed candidates still pass through the original filters and ranking.
+    if any("\0" in term for term in terms):
+        return
+    phrases = [term for term in terms if len(term) >= 3 and term.isalnum()]
+    if phrases and con.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='item_search_insert'").fetchone():
+        clauses.append("id IN (SELECT rowid FROM item_search WHERE item_search MATCH ?)")
+        values.append(" AND ".join(f'"{term}"' for term in phrases))
 
 
 CATALOGUE_SUMMARY_COLUMNS = """
@@ -1952,6 +2022,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             con = open_db()
             item_clauses = ["deleted_at=''"]
             item_values: list[object] = []
+            restrict_search_candidates(con, terms, item_clauses, item_values)
             for term in terms:
                 pattern = "%" + term + "%"
                 item_clauses.append("(title LIKE ? OR summary LIKE ? OR content LIKE ? OR tags LIKE ?)")
@@ -2140,6 +2211,8 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 needle = "%" + search + "%"
                 values.extend([needle] * 4)
             con = open_db()
+            if search and "\0" not in search:
+                restrict_search_candidates(con, search.split(), clauses, values)
             total = con.execute("SELECT COUNT(*) FROM items WHERE " + " AND ".join(clauses), values).fetchone()[0]
             order = "pinned DESC, updated_at DESC, id DESC"
             if sort == "priority":

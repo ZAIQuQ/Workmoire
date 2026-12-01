@@ -4,7 +4,7 @@ const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;
 const pageNames={documents:"全部文档",papers:"论文资料",relations:"文档关系",trash:"回收站",files:"附件管理"};
 const pagePaths={documents:"/",papers:"/papers",relations:"/relations",files:"/attachments",trash:"/trash"};
 const documentPath=id=>"/documents/"+id;
-let documentRequest=null,detailsRequest=null,revisionRequest=null,activeEntry=null,restoringHistory=false;
+let documentRequest=null,detailsRequest=null,revisionRequest=null,readingPosition=null,activeEntry=null,restoringHistory=false;
 function readLocation(){
   const id=/^\/documents\/([1-9][0-9]{0,18})$/.exec(location.pathname)?.[1];
   const saved=history.state?.workmoire;
@@ -111,7 +111,7 @@ function clearDraft(item){try{localStorage.removeItem(draftKey(item));state.draf
 function writeDraft(){clearTimeout(state.draftTimer);if(!state.current||!state.editor)return;if(state.editor.isComposing()){state.draftTimer=setTimeout(writeDraft,500);return;}try{if(!dirty()&&!state.pendingFiles.length&&!state.pendingLinks.length){if(!state.current.id&&readDraft(state.current)?.creation_key&&readDraft(state.current).creation_key!==state.current.creation_key)return;clearDraft(state.current);return;}const draft=collect();localStorage.setItem(draftKey(draft),JSON.stringify({...draft,base_updated_at:state.current.updated_at||"",saved_at:new Date().toISOString(),pending_files:state.pendingFiles,pending_links:state.pendingLinks}));state.draftError=false;state.draftSavedVersion=state.changes;state.draftSavedFor=state.current;}catch{state.draftError=true;}updateSaveState();}
 function changed(){state.changes++;autosave.changed();updateCatalogTitle();clearTimeout(state.draftTimer);state.draftTimer=setTimeout(writeDraft,800);updateSaveState();clearTimeout(state.outlineTimer);state.outlineTimer=setTimeout(updateWordCount,350);}
 function canLeave(){if(state.editor?.isComposing()){toast("请先完成当前输入");return false;}writeDraft();if(state.saving){toast("正在保存，请稍候");return false;}if(dirty()&&state.draftError){toast("本机草稿写入失败，请先保存文档再切换页面",true);return false;}return !dirty()||window.confirm("还有未保存的修改，已保留在本机草稿。确定离开吗？");}
-function destroyEditor(){detailsRequest?.abort();detailsRequest=null;revisionRequest?.abort();revisionRequest=null;autosave.documentChanged();state.saveControls?.destroy();state.saveControls=null;cancelAnimationFrame(state.focusLayoutFrame);state.focusLayoutFrame=0;const trigger=$("#bug-report-trigger");if(trigger?.closest(".editor-footer"))$("#app-view").append(trigger);clearTimeout(state.draftTimer);clearTimeout(state.outlineTimer);state.reader?.destroy();state.reader=null;state.toolbar?.destroy();state.toolbar=null;state.outline?.destroy();state.outline=null;state.editor?.destroy();state.editor=null;state.draftError=false;}
+function destroyEditor(){readingPosition?.();readingPosition=null;detailsRequest?.abort();detailsRequest=null;revisionRequest?.abort();revisionRequest=null;autosave.documentChanged();state.saveControls?.destroy();state.saveControls=null;cancelAnimationFrame(state.focusLayoutFrame);state.focusLayoutFrame=0;const trigger=$("#bug-report-trigger");if(trigger?.closest(".editor-footer"))$("#app-view").append(trigger);clearTimeout(state.draftTimer);clearTimeout(state.outlineTimer);state.reader?.destroy();state.reader=null;state.toolbar?.destroy();state.toolbar=null;state.outline?.destroy();state.outline=null;state.editor?.destroy();state.editor=null;state.draftError=false;}
 function resetCurrent(){abortDocumentRequest();if(state.relationTimer){clearTimeout(state.relationTimer);state.relationTimer=0;}state.relationController?.abort();state.relationController=null;state.relationVersion++;state.listController?.abort();state.listController=null;state.listVersion++;destroyEditor();state.current=null;state.baseline=null;state.pendingFiles=[];state.pendingLinks=[];state.focus=false;state.focusTools=false;document.body.classList.remove("focus-mode","has-document");}
 function setPage(page,options={}){
   resetCurrent();
@@ -349,6 +349,7 @@ function renderEditor(focus=false){
   state.reader=WorkmoirePaperDesk.create({root:root.querySelector(".document-editor"),editor:state.editor,getItem:()=>state.current,toggle:$("#paper-desk-toggle"),getFocus:()=>state.focus,setFocus:setFocusMode,setWrite:()=>setMode("write"),copy:copyText,notify:toast,save:saveDocument,capture:uploadPDFCapture});
   state.saveControls=WorkmoireAutosave.mount({root:root.querySelector(".document-editor"),controller:autosave,save:saveDocument});
   if(focus){$("#edit-title").focus();}else state.editor.measure();
+  readingPosition=trackReadingPosition(item,state.editor,root.querySelector(".document-editor"));
 }
 function dockBugReport(){const trigger=$("#bug-report-trigger"),footer=$("#editor .editor-footer"),target=footer&&(innerWidth>760||document.body.classList.contains("has-document"))?footer:$("#app-view");if(trigger&&target&&trigger.parentElement!==target)target.append(trigger);}
 function positionInsertMenu(menu=$(".insert-menu")){
@@ -364,6 +365,48 @@ function positionInsertMenu(menu=$(".insert-menu")){
 function fitTitle(){const title=$("#edit-title");if(!title)return;title.wrap=state.focus?"off":"soft";if(state.focus){title.style.height="24px";title.title=title.value||"未命名文档";}else{title.removeAttribute("title");title.style.height="auto";title.style.height=title.scrollHeight+"px";title.scrollLeft=0;}}
 function focusScrollAnchor(){const scroll=$("#rich-editor .rich-editor-scroll"),doc=$("#rich-editor .rich-document");if(!scroll||!doc)return null;const top=scroll.getBoundingClientRect().top,node=[...doc.children].find(el=>el.getBoundingClientRect().bottom>top+1);return node?{scroll,node,offset:node.getBoundingClientRect().top-top}:null;}
 function restoreFocusAnchor(anchor){cancelAnimationFrame(state.focusLayoutFrame);state.focusLayoutFrame=requestAnimationFrame(()=>{state.focusLayoutFrame=0;if(anchor?.node.isConnected&&anchor.scroll.isConnected)anchor.scroll.scrollTop+=anchor.node.getBoundingClientRect().top-anchor.scroll.getBoundingClientRect().top-anchor.offset;const editor=state.editor?.tiptap;if(editor&&!editor.isDestroyed&&!editor.view.composing)editor.view.dispatch(editor.state.tr.setMeta('bubbleMenu','updatePosition'));state.editor?.measure();});}
+function trackReadingPosition(item,editor,root){
+  const key="workmoire:document-reading-positions";
+  const scroll=root.querySelector(".rich-editor-scroll"),doc=editor.view.dom;
+  const load=()=>{
+    try{
+      const value=JSON.parse(sessionStorage.getItem(key)||"[]");
+      return Array.isArray(value)?value:[];
+    }catch{return [];}
+  };
+  const saved=item.id&&load().find(entry=>entry?.id===item.id&&entry.revision===item.updated_at);
+  const frame=saved&&requestAnimationFrame(()=>{
+    if(!root.isConnected||root.classList.contains("paper-desk")||scroll.scrollTop)return;
+    const node=doc.children[saved.block];
+    if(node&&Number.isFinite(saved.offset)){
+      scroll.scrollTop+=node.getBoundingClientRect().top-scroll.getBoundingClientRect().top-saved.offset;
+    }
+    const {anchor,head}=saved;
+    const size=editor.tiptap.state.doc.content.size;
+    if(editor.tiptap.isEditable&&[anchor,head].every(pos=>Number.isInteger(pos)&&pos>0&&pos<=size)){
+      editor.tiptap.commands.setTextSelection({from:anchor,to:head});
+    }
+  });
+  const remember=()=>{
+    if(!item.id||editor.hasChanges()||editor.isComposing()||root.classList.contains("paper-desk"))return;
+    if(!scroll.getClientRects().length)return;
+    const top=scroll.getBoundingClientRect().top;
+    const block=[...doc.children].findIndex(node=>node.getBoundingClientRect().bottom>top+1);
+    if(block<0)return;
+    const selection=editor.tiptap.state.selection.toJSON();
+    const entry={id:item.id,revision:item.updated_at,block,offset:doc.children[block].getBoundingClientRect().top-top};
+    if(selection.type==="text"){entry.anchor=selection.anchor;entry.head=selection.head;}
+    try{
+      sessionStorage.setItem(key,JSON.stringify([entry,...load().filter(prior=>prior?.id!==item.id)].slice(0,40)));
+    }catch{}
+  };
+  window.addEventListener("pagehide",remember);
+  return ()=>{
+    if(frame)cancelAnimationFrame(frame);
+    remember();
+    window.removeEventListener("pagehide",remember);
+  };
+}
 function syncFocusLayout(){
   const root=$("#editor .document-editor");if(!root)return;
   root.dataset.mode=state.mode;state.toolbar?.hideTooltip?.();

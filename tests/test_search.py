@@ -86,6 +86,30 @@ class SearchHttpTests(unittest.TestCase):
         self.assertLess(ids.index(tag_match["id"]), ids.index(body_match["id"]))
         self.assertLess(ids.index(title_match["id"]), ids.index(pinned_body_match["id"]))
 
+    def test_indexed_search_preserves_mixed_terms_and_tracks_edits_and_trash(self):
+        from urllib.parse import urlencode
+
+        item = self.create("Indexed mixed query", content="稀有主题 Alpha-only baseline")
+        other = self.create("Other mixed query", content="稀有主题 Beta-only baseline")
+        item_url = f"/api/items/{item['id']}"
+
+        def matching(path, query):
+            response = self.request(path + "?" + urlencode({"q": query}))
+            return {row["id"] for row in response["items"]}
+
+        self.assertEqual(matching("/api/search", "稀有主题 ALPHA"), {item["id"]})
+        self.assertEqual(matching("/api/search", "稀有主题 Al"), {item["id"]})
+        self.assertEqual(matching("/api/search", "稀有主题 Al_ha"), {item["id"]})
+        self.assertEqual(matching("/api/items", "稀有主题 Alpha"), {item["id"]})
+        self.assertEqual(matching("/api/items", "稀有主题%baseline"), {item["id"], other["id"]})
+        self.request(item_url, "PUT", {**item, "content": "新主题 Gamma-only", "base_updated_at": item["updated_at"]})
+        self.assertEqual(matching("/api/search", "稀有主题 ALPHA"), set())
+        self.assertEqual(matching("/api/search", "新主题 gamma"), {item["id"]})
+        self.request(item_url, "DELETE")
+        self.assertEqual(matching("/api/search", "新主题 gamma"), set())
+        self.request(f"/api/trash/items/{item['id']}/restore", "POST", {})
+        self.assertEqual(matching("/api/search", "新主题 gamma"), {item["id"]})
+
     def test_search_is_offset_paginated_and_returns_lightweight_items(self):
         for index in range(5):
             self.create("Indexed %d" % index, content="needle body %d" % index)

@@ -29,7 +29,9 @@ Reports cannot be edited or deleted through the interface/API. See
 Saved documents have their own workspace address at `/documents/<id>`.
 Open a catalogue link in a new tab, bookmark it, or use browser Back and
 Forward. A direct link resumes after sign-in. Browser navigation follows the
-editor’s local draft confirmation. Open Document information to load attachments,
+editor’s local draft confirmation. Returning to the same saved revision within
+that tab restores the last visible block and text selection. A newly saved
+revision opens at the start. Open Document information to load attachments,
 relationships, version history, and parent choices.
 
 For uploaded papers, open **阅读台** to read the PDF beside these same rich-text

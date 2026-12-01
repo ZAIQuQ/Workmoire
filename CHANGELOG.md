@@ -2,6 +2,18 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.18.0] — 2026-12-01
+
+- SQLite 支持三元组索引时，全局搜索和目录搜索先用索引定位候选文档，再按现有规则匹配和排序。编辑、回收和恢复会同步更新索引。
+- 已保存文档在同一浏览器标签页内返回或刷新时，会恢复阅读位置和正文选区。文档版本变化后按新版正文打开。
+
+见[使用说明](docs/user-guide.md)。
+
+### English
+
+- Use SQLite’s trigram index to locate candidate documents for global and catalogue search. Apply the existing filters and ranking to the candidates.
+- Restore scroll position and the text selection when returning to the same saved revision within a tab.
+
 ## [1.17.1] — 2026-12-01
 
 - 文档目录、关联列表和回收站使用预先计算的正文预览与待办统计。打开列表时直接读取这些字段，旧文档会在启动时补齐。

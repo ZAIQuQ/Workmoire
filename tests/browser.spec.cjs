@@ -95,6 +95,39 @@ test('saving releases the editor while the catalogue refresh is still pending',a
   await expect(page.locator('#edit-title')).toHaveValue('本周研究待办');
  }finally{release();}
 });
+test('browser back and reload restore the saved document reading position and caret',async({page})=>{
+ await login(page);
+ await blank(page,'跨文档阅读位置');
+ const body=Array.from({length:75},(_,i)=>'## 第 '+i+' 节\n\n'+('段落内容和页内位置。'.repeat(10))).join('\n\n');
+ await setContent(page,body);
+ await save(page);
+ const id=await page.evaluate(()=>state.current.id);
+ const view=page.locator('.rich-editor-scroll');
+ await page.evaluate(()=>{
+  const editor=state.editor.tiptap;
+  editor.commands.setTextSelection({from:1089,to:1088});
+ });
+ await view.evaluate(el=>{el.scrollTop=1800;});
+ const stored=await view.evaluate(el=>el.scrollTop);
+ expect(stored).toBeGreaterThan(1000);
+ const selection=await page.evaluate(()=>state.editor.tiptap.state.selection.toJSON());
+ await page.locator('[data-open="3"]').click();
+ await expect(page).toHaveURL(/\/documents\/3$/);
+ await page.goBack();
+ await expect(page).toHaveURL(new RegExp('/documents/'+id+'$'));
+ await expect.poll(()=>view.evaluate(el=>el.scrollTop)).toBeGreaterThan(stored-160);
+ await expect.poll(()=>page.evaluate(()=>state.editor.tiptap.state.selection.toJSON())).toEqual(selection);
+ await reopen(page,id);
+ await expect.poll(()=>view.evaluate(el=>el.scrollTop)).toBeGreaterThan(stored-160);
+ const {item}=await (await page.request.get('/api/items/'+id)).json();
+ const changed=await page.request.put('/api/items/'+id,{
+  data:{...item,content:'库中保存的新版正文',rich_content:null,base_updated_at:item.updated_at}
+ });
+ expect(changed.ok()).toBeTruthy();
+ await reopen(page,id);
+ await expect(page.locator('.rich-document')).toHaveText('库中保存的新版正文');
+ expect(await view.evaluate(el=>el.scrollTop)).toBe(0);
+});
 test('a late document response cannot replace the latest selection',async({page})=>{
  await login(page);
  let release;
