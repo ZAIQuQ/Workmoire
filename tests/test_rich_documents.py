@@ -308,6 +308,8 @@ class RichDocumentTests(unittest.TestCase):
     def test_additive_migration_preserves_existing_content_and_is_repeatable(self):
         item=self.create(rich='')
         with app.open_db() as con:
+            con.execute('DROP TRIGGER invalidate_item_catalogue_body')
+            con.execute('DROP TABLE item_catalogue')
             con.execute('ALTER TABLE items DROP COLUMN rich_content')
             con.execute('ALTER TABLE item_revisions DROP COLUMN rich_content')
         app.init_db();app.init_db()
