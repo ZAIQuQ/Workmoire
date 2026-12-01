@@ -19,6 +19,20 @@ import workspace_server as app
 
 
 class DocumentHttpTests(unittest.TestCase):
+    def test_document_route_serves_shell_but_requires_login_for_content(self):
+        status, body, _ = self.request('/api/items', 'POST', {'kind': 'note', 'title': 'Route fixture', 'content': 'Private route fixture'})
+        self.assertEqual(status, 201)
+        item_id = json.loads(body)['item']['id']
+        route = f'/documents/{item_id}'
+        status, shell, headers = self.request(route, anonymous=True)
+        self.assertEqual(status, 200)
+        self.assertIn('text/html', headers['Content-Type'])
+        self.assertNotIn(b'Private route fixture', shell)
+        self.assertEqual(self.request(route, method='HEAD', anonymous=True)[:2], (200, b''))
+        self.assertEqual(self.request(f'/api/items/{item_id}', anonymous=True)[0], 401)
+        self.assertEqual(json.loads(self.request(f'/api/items/{item_id}')[1])['item']['content'], 'Private route fixture')
+        self.assertEqual(self.request('/api/items/9999999999999999999')[0], 404)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)

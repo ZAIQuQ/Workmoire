@@ -20,6 +20,92 @@ async function save(page){await page.locator('#save-content').click();await expe
 async function insert(page,command){await page.locator('.editor-toolbar .block-insert-menu > summary').click();await page.locator('.editor-toolbar .insert-options [data-command="'+command+'"]').click();}
 async function reopen(page,id){await page.reload();await page.locator('[data-open="'+id+'"]').click();await expect(page.locator('.rich-document')).toBeVisible();}
 
+test('document URLs survive login, reload, browser history and a missing document',async({page})=>{
+ await page.goto('/documents/1');
+ await expect(page.locator('#auth-username')).toBeVisible();
+ await page.locator('#auth-username').fill('demo-reader');
+ await page.locator('#auth-password').fill('synthetic-password');
+ await page.locator('#auth-submit').click();
+ await expect(page.locator('#edit-title')).toHaveValue('关于稀疏注意力的一点想法');
+ await expect(page).toHaveURL(/\/documents\/1$/);
+ await expect(page.locator('[data-open="2"]')).toHaveAttribute('href','/documents/2');
+ await page.locator('[data-open="2"]').click();
+ await expect(page).toHaveURL(/\/documents\/2$/);
+ await expect(page.locator('#edit-title')).toHaveValue('Attention Is All You Need');
+ await page.goBack();
+ await expect(page.locator('#edit-title')).toHaveValue('关于稀疏注意力的一点想法');
+ await page.goForward();
+ await expect(page.locator('#edit-title')).toHaveValue('Attention Is All You Need');
+ await page.reload();
+ await expect(page.locator('#edit-title')).toHaveValue('Attention Is All You Need');
+ await page.goto('/documents/9999999999999999999');
+ await expect(page.locator('.document-route-status')).toContainText('文档不存在或已移入回收站');
+ await expect(page.locator('.rich-document')).toHaveCount(0);
+ await page.locator('#exit-document-route').click();
+ await expect(page).toHaveURL(/\/$/);
+});
+
+test('opening from the relationship graph displays the body before the catalogue and only loads details on demand',async({page})=>{
+ await login(page);
+ await page.locator('[data-page="relations"]').click();
+ await expect(page.locator('#map-current')).toBeVisible();
+ const details=[];
+ page.on('request',request=>{
+  const url=new URL(request.url());
+  if(/\/api\/items\/\d+\/(links|revisions)$/.test(url.pathname)||url.pathname==='/api/item-candidates'||url.searchParams.has('item_id')&&url.pathname==='/api/files'){
+   details.push(url.pathname);
+  }
+ });
+ let release;
+ const held=new Promise(resolve=>release=resolve);
+ await page.route('**/api/items?*',async route=>{await held;await route.continue();});
+ try{
+  await page.locator('#map-current').click();
+  await expect(page.locator('.rich-document')).toBeVisible();
+  await expect(page).toHaveURL(/\/documents\/\d+$/);
+  expect(details).toEqual([]);
+  await page.locator('#inspector-toggle').click();
+  await expect.poll(()=>details.length).toBe(4);
+ }finally{release();}
+});
+
+test('a late document response cannot replace the latest selection',async({page})=>{
+ await login(page);
+ let release;
+ const held=new Promise(resolve=>release=resolve);
+ const first=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/items/1');
+ await page.route('**/api/items/1',async route=>{await held;await route.continue().catch(()=>{});});
+ try{
+  await page.locator('[data-open="1"]').click();
+  await first;
+  await page.locator('[data-open="3"]').click();
+  await expect(page.locator('#edit-title')).toHaveValue('本周研究待办');
+ }finally{release();}
+ await expect(page).toHaveURL(/\/documents\/3$/);
+});
+
+test('browser back respects draft confirmation and new documents receive a permanent URL on save',async({page})=>{
+ await login(page);
+ await blank(page,'文档路由测试');
+ await setContent(page,'已保存正文');
+ await save(page);
+ const id=await page.evaluate(()=>state.current.id);
+ await expect(page).toHaveURL(new RegExp('/documents/'+id+'$'));
+ await setContent(page,'本机未保存正文');
+ page.once('dialog',dialog=>dialog.dismiss());
+ await page.evaluate(()=>history.back());
+ await expect(page).toHaveURL(new RegExp('/documents/'+id+'$'));
+ await expect(page.locator('.rich-document')).toHaveText('本机未保存正文');
+ page.once('dialog',dialog=>dialog.accept());
+ await page.evaluate(()=>history.back());
+ await expect(page).toHaveURL(/\/$/);
+ await expect(page.locator('.rich-document')).toHaveCount(0);
+ await page.goForward();
+ await expect(page.locator('#restore-draft')).toBeVisible();
+ await page.locator('#restore-draft').click();
+ await expect(page.locator('.rich-document')).toHaveText('本机未保存正文');
+});
+
 for(const {platform,shortcut,hint} of [
  {platform:'MacIntel',shortcut:'Meta+h',hint:'⌘ + H'},
  {platform:'Linux x86_64',shortcut:'Control+Shift+h',hint:'Ctrl + Shift + H'},

@@ -2,6 +2,18 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.17.0] — 2026-12-01
+
+- 每篇保存的文档都有独立地址。链接支持新标签页、刷新、登录后恢复和浏览器前进后退。
+- 从目录之外打开文章时，正文先显示。文档信息打开后再请求附件、关联、历史版本和上级选项。快速切换只响应最后一次选择。
+
+见[使用说明](docs/user-guide.md)。
+
+### English
+
+- Give saved documents stable workspace URLs with sign-in recovery, reload and browser history.
+- Render the document before its catalogue and defer inspector requests until needed. Keep the most recent selection during rapid switches.
+
 ## [1.16.6] — 2026-11-24
 
 - 修复自动保存浏览器测试的聚焦和落盘等待问题。测试服务自动分配端口。

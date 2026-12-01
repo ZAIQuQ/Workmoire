@@ -1500,13 +1500,19 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         if not head:
             self.wfile.write(target.read_bytes())
 
+    @staticmethod
+    def is_workspace_page(path: str) -> bool:
+        return path in {"/", "/papers", "/relations", "/attachments", "/trash"} or bool(
+            re.fullmatch(r"/documents/[1-9][0-9]{0,18}", path)
+        )
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/healthz":
             self.json_response({"ok": True, "service": "workmoire"})
             return
-        if path == "/":
+        if self.is_workspace_page(path):
             self.serve_static("index.html", "text/html; charset=utf-8")
             return
         if path.startswith("/static/"):
@@ -2117,6 +2123,9 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self.error("无效的内容 ID", 400)
                 return
+            if not 1 <= item_id <= 2**63 - 1:
+                self.error("内容不存在", 404)
+                return
             con = open_db()
             row = con.execute("SELECT * FROM items WHERE id=? AND deleted_at=''", (item_id,)).fetchone()
             con.close()
@@ -2242,7 +2251,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             return
-        if path == "/":
+        if self.is_workspace_page(path):
             name, content_type = "index.html", "text/html; charset=utf-8"
         elif path.startswith("/static/"):
             requested = unquote(path[len("/static/"):])

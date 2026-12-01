@@ -2,6 +2,58 @@
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
 const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pageNames={documents:"全部文档",papers:"论文资料",relations:"文档关系",trash:"回收站",files:"附件管理"};
+const pagePaths={documents:"/",papers:"/papers",relations:"/relations",files:"/attachments",trash:"/trash"};
+const documentPath=id=>"/documents/"+id;
+let documentRequest=null,detailsRequest=null,activeEntry=null,restoringHistory=false;
+function readLocation(){
+  const id=/^\/documents\/([1-9][0-9]{0,18})$/.exec(location.pathname)?.[1];
+  const saved=history.state?.workmoire;
+  const page=Object.keys(pagePaths).find(name=>pagePaths[name]===location.pathname);
+  return {id,page:page||(id?saved?.page:null),filters:saved?.filters};
+}
+function catalogueFilters(){
+  return {query:state.query,tag:state.tag,untagged:state.untagged,status:state.status,sort:state.sort};
+}
+function rememberCatalogue(){
+  if(activeEntry?.path!==location.pathname)return;
+  activeEntry={...activeEntry,filters:catalogueFilters()};
+  history.replaceState({workmoire:activeEntry},"",location.href);
+}
+function recordLocation(path,mode="push"){
+  const position=history.state?.workmoire?.position??0;
+  const push=mode==="push"&&path!==location.pathname;
+  const entry={path,position:position+(push?1:0),page:state.page,filters:catalogueFilters()};
+  history[push?"pushState":"replaceState"]({workmoire:entry},"",path);
+  activeEntry=entry;
+}
+function abortDocumentRequest(){documentRequest?.abort();documentRequest=null;}
+function routeStatus(message,id,canRetry=false){
+  if(!$("#editor"))return;
+  document.body.classList.add("has-document");
+  $("#editor").innerHTML='<div class="editor-welcome document-route-status"><h2 role="status">'+esc(message)+'</h2>'+
+    (canRetry?'<button id="retry-document-route" class="button secondary">重试</button>':'')+
+    '<button id="exit-document-route" class="quiet-button">返回目录</button></div>';
+  $("#retry-document-route")?.addEventListener("click",()=>openDocument(id,true,{history:"replace",direct:true}));
+  $("#exit-document-route").onclick=()=>goPage(state.page,false,catalogueFilters());
+}
+async function restoreLocation(){
+  const route=readLocation();
+  if(route.id)return openDocument(route.id,true,{history:"replace",direct:true,page:route.page,filters:route.filters});
+  return goPage(route.page||"documents",true,{...route.filters,history:"replace"});
+}
+window.addEventListener("popstate",()=>{
+  if(restoringHistory){restoringHistory=false;return;}
+  if(!state.authenticated)return;
+  const target=history.state?.workmoire;
+  if(!canLeave()&&activeEntry){
+    abortDocumentRequest();
+    const delta=activeEntry.position-(target?.position??0);
+    if(delta){restoringHistory=true;history.go(delta);}
+    else history.replaceState({workmoire:activeEntry},"",activeEntry.path);
+    return;
+  }
+  restoreLocation();
+});
 const kindNames={note:"文档",project:"文档",paper:"论文资料",blog:"文档",log:"文档"};
 const documentIcon=kind=>kind==="paper"?"book":"document";
 const statusNames={inbox:"待整理",active:"进行中",done:"已完成",paused:"暂放"};
@@ -31,7 +83,21 @@ async function api(path,options={}){
 const post=(path,payload)=>api(path,{method:"POST",body:JSON.stringify(payload)});
 function showAuthenticated(value){$("#auth-view").classList.toggle("is-hidden",value);$("#app-view").classList.toggle("is-hidden",!value);}
 function authMode(setup,token=false){state.setup=setup;$("#auth-title").textContent=setup?"创建账号":"登录 Workmoire";$("#auth-subtitle").textContent=setup?"创建用于访问文档和附件的唯一账号。":"使用已创建的账号登录。";$("#auth-submit").textContent=setup?"创建账号":"登录";$("#auth-confirm-row").classList.toggle("is-hidden",!setup);$("#auth-setup-token-row").classList.toggle("is-hidden",!setup||!token);$("#auth-confirm").required=setup;$("#auth-setup-token").required=setup&&token;$("#auth-password").autocomplete=setup?"new-password":"current-password";}
-async function signedIn(username){state.authenticated=true;$("#account-name").textContent=username;$("#account-avatar").textContent=username.slice(0,1).toUpperCase();showAuthenticated(true);WorkmoireAbout.load(api);try{state.assistant=await api("/api/assistant/status");}catch{state.assistant=null;}await goPage("documents",true);refreshSidebar();}
+async function signedIn(username){
+  state.authenticated=true;
+  $("#account-name").textContent=username;
+  $("#account-avatar").textContent=username.slice(0,1).toUpperCase();
+  showAuthenticated(true);
+  WorkmoireAbout.load(api);
+  api("/api/assistant/status").then(result=>{
+    if(!state.authenticated)return;
+    state.assistant=result;
+    const button=$("#assistant-content");
+    if(button){button.disabled=!result.available;button.title=result.available?"让 Codex 整理这份文档":"当前未配置可用的 Codex";}
+  }).catch(()=>{});
+  await restoreLocation();
+  refreshSidebar();
+}
 async function boot(){try{const s=await api("/api/session");if(s.authenticated)await signedIn(s.username);else{showAuthenticated(false);authMode(s.setup,s.setup_token_required);}}catch(error){showAuthenticated(false);$("#auth-error").textContent=error.message;}}
 $("#auth-form").onsubmit=async event=>{event.preventDefault();const button=$("#auth-submit");$("#auth-error").textContent="";const password=$("#auth-password").value;if(state.setup&&password!==$("#auth-confirm").value){$("#auth-error").textContent="两次密码不一致";return;}button.disabled=true;try{const payload={username:$("#auth-username").value.trim(),password};if(state.setup)payload.setup_token=$("#auth-setup-token").value;const session=await post(state.setup?"/api/setup":"/api/login",payload);$("#auth-password").value="";$("#auth-confirm").value="";$("#auth-setup-token").value="";await signedIn(session.username);}catch(error){$("#auth-error").textContent=error.message;}finally{button.disabled=false;}};
 function snapshot(item){return Object.fromEntries(fields.map(key=>[key,key==="pinned"?Boolean(item?.[key]):key==="parent_id"?(item?.[key]??null):key==="rich_content"?item?.[key]??null:item?.[key]??""]));}
@@ -44,14 +110,45 @@ function readDraft(item){try{return JSON.parse(localStorage.getItem(draftKey(ite
 function clearDraft(item){try{localStorage.removeItem(draftKey(item));state.draftError=false;state.draftSavedVersion=-1;state.draftSavedFor=null;}catch{}}
 function writeDraft(){clearTimeout(state.draftTimer);if(!state.current||!state.editor)return;if(state.editor.isComposing()){state.draftTimer=setTimeout(writeDraft,500);return;}try{if(!dirty()&&!state.pendingFiles.length&&!state.pendingLinks.length){if(!state.current.id&&readDraft(state.current)?.creation_key&&readDraft(state.current).creation_key!==state.current.creation_key)return;clearDraft(state.current);return;}const draft=collect();localStorage.setItem(draftKey(draft),JSON.stringify({...draft,base_updated_at:state.current.updated_at||"",saved_at:new Date().toISOString(),pending_files:state.pendingFiles,pending_links:state.pendingLinks}));state.draftError=false;state.draftSavedVersion=state.changes;state.draftSavedFor=state.current;}catch{state.draftError=true;}updateSaveState();}
 function changed(){state.changes++;autosave.changed();updateCatalogTitle();clearTimeout(state.draftTimer);state.draftTimer=setTimeout(writeDraft,800);updateSaveState();clearTimeout(state.outlineTimer);state.outlineTimer=setTimeout(updateWordCount,350);}
-function canLeave(){writeDraft();if(state.saving){toast("正在保存，请稍候");return false;}if(dirty()&&state.draftError){toast("本机草稿写入失败，请先保存文档再切换页面",true);return false;}return !dirty()||window.confirm("还有未保存的修改，已保留在本机草稿。确定离开吗？");}
-function destroyEditor(){autosave.documentChanged();state.saveControls?.destroy();state.saveControls=null;cancelAnimationFrame(state.focusLayoutFrame);state.focusLayoutFrame=0;const trigger=$("#bug-report-trigger");if(trigger?.closest(".editor-footer"))$("#app-view").append(trigger);clearTimeout(state.draftTimer);clearTimeout(state.outlineTimer);state.reader?.destroy();state.reader=null;state.toolbar?.destroy();state.toolbar=null;state.outline?.destroy();state.outline=null;state.editor?.destroy();state.editor=null;state.draftError=false;}
-function resetCurrent(){if(state.relationTimer){clearTimeout(state.relationTimer);state.relationTimer=0;}state.relationController?.abort();state.relationController=null;state.relationVersion++;state.listController?.abort();state.listController=null;state.listVersion++;destroyEditor();state.current=null;state.baseline=null;state.pendingFiles=[];state.pendingLinks=[];state.focus=false;state.focusTools=false;document.body.classList.remove("focus-mode","has-document");}
+function canLeave(){if(state.editor?.isComposing()){toast("请先完成当前输入");return false;}writeDraft();if(state.saving){toast("正在保存，请稍候");return false;}if(dirty()&&state.draftError){toast("本机草稿写入失败，请先保存文档再切换页面",true);return false;}return !dirty()||window.confirm("还有未保存的修改，已保留在本机草稿。确定离开吗？");}
+function destroyEditor(){detailsRequest?.abort();detailsRequest=null;autosave.documentChanged();state.saveControls?.destroy();state.saveControls=null;cancelAnimationFrame(state.focusLayoutFrame);state.focusLayoutFrame=0;const trigger=$("#bug-report-trigger");if(trigger?.closest(".editor-footer"))$("#app-view").append(trigger);clearTimeout(state.draftTimer);clearTimeout(state.outlineTimer);state.reader?.destroy();state.reader=null;state.toolbar?.destroy();state.toolbar=null;state.outline?.destroy();state.outline=null;state.editor?.destroy();state.editor=null;state.draftError=false;}
+function resetCurrent(){abortDocumentRequest();if(state.relationTimer){clearTimeout(state.relationTimer);state.relationTimer=0;}state.relationController?.abort();state.relationController=null;state.relationVersion++;state.listController?.abort();state.listController=null;state.listVersion++;destroyEditor();state.current=null;state.baseline=null;state.pendingFiles=[];state.pendingLinks=[];state.focus=false;state.focusTools=false;document.body.classList.remove("focus-mode","has-document");}
+function setPage(page,options={}){
+  resetCurrent();
+  state.page=page;
+  state.query=options.query||"";
+  state.tag=options.tag||"";
+  state.untagged=Boolean(options.untagged);
+  state.status=options.status||"";
+  state.sort=options.sort||state.sort;
+  state.items=[];
+  state.total=0;
+  state.cursor=null;
+  state.selectedIds.clear();
+  $("#page-heading").textContent=state.tag?"标签 · "+state.tag:pageNames[page];
+  $$(".nav-item").forEach(el=>el.classList.toggle("is-active",el.dataset.page===page));
+  setNavigation(false);
+}
+async function loadCatalogue(){
+  const root=$("#item-list");
+  try{if(await loadItems())renderList();}catch(error){if(root===$("#item-list"))toast(error.message,true);}
+}
 async function goPage(page,force=false,options={}){
   if(!force&&!canLeave())return false;
-  resetCurrent();state.page=page;state.query="";state.tag=options.tag||"";state.untagged=false;state.status="";state.cursor=null;state.selectedIds.clear();
-  $("#page-heading").textContent=state.tag?"标签 · "+state.tag:pageNames[page];$$('.nav-item').forEach(el=>el.classList.toggle("is-active",el.dataset.page===page));setNavigation(false);
-  try{if(page==="relations")await renderRelations();else if(page==="trash")await renderTrash();else if(page==="files")await renderFiles();else{renderWorkspace();if(await loadItems())renderList();renderEditor();}}catch(error){toast(error.message,true);}
+  if(options.history!=="replace")rememberCatalogue();
+  setPage(page,options);
+  recordLocation(pagePaths[page],options.history);
+  document.title="Workmoire";
+  try{
+    if(page==="relations")await renderRelations();
+    else if(page==="trash")await renderTrash();
+    else if(page==="files")await renderFiles();
+    else{
+      renderWorkspace();
+      renderEditor();
+      await loadCatalogue();
+    }
+  }catch(error){toast(error.message,true);}
   return true;
 }
 function renderWorkspace(){
@@ -59,6 +156,7 @@ function renderWorkspace(){
   $("#page-content").innerHTML='<div class="document-workspace"><section class="document-list-panel"><div class="list-heading"><div><h1>'+(paper?"论文资料":"文档")+'</h1></div><button id="list-new" class="icon-button" title="'+(paper?"整理论文":"新建文档")+'" aria-label="'+(paper?"整理论文":"新建文档")+'">'+icon("plus")+'</button></div>'+(paper?'<button id="paper-quick-start" class="button paper-quick-start">'+icon("spark")+'上传 PDF 或链接</button>':"")+'<div class="list-search"><span>'+icon("search")+'</span><input id="list-search" type="search" placeholder="搜索这组文档…" aria-label="搜索当前文档"></div><div class="list-controls"><label class="select-all"><input type="checkbox" id="select-all" aria-label="选择当前列表全部文档"><span id="list-total">文档</span></label><select id="list-sort" aria-label="文档排序"><option value="updated">最近编辑</option><option value="title">按标题</option><option value="due">截止日期</option></select></div><div class="list-filter-row"><button id="tag-filter" class="list-filter-button">'+icon('tag')+'<span>标签</span>'+icon('chevron')+'</button><button id="clear-tag-filter" class="icon-button is-hidden" title="清除标签筛选" aria-label="清除标签筛选">'+icon('close')+'</button></div><div id="bulk-actions" class="bulk-actions is-hidden"><span id="bulk-count"></span><button id="bulk-done">标记完成</button><button id="bulk-trash" title="移入回收站">'+icon("trash")+'</button></div><div id="item-list" class="item-list"></div><div id="list-pagination" class="list-pagination"></div></section><section id="editor" class="editor-surface"></section></div>';
   $("#list-new").onclick=paper?openPaper:openTemplates;$("#paper-quick-start")?.addEventListener("click",openPaper);
   let timer;$("#list-search").oninput=event=>{const query=event.target.value;clearTimeout(timer);timer=setTimeout(async()=>{state.query=query;try{if(await loadItems())renderList();}catch(error){toast(error.message,true);}},180);};
+  $("#list-search").value=state.query;
   $("#list-sort").onchange=async event=>{state.sort=event.target.value;if(await loadItems())renderList();};$("#list-sort").value=state.sort;
   $("#select-all").onchange=event=>{const ids=state.items.map(x=>x.id);if(event.target.checked){if(ids.length>100){toast("一次最多选择 100 份文档",true);event.target.checked=false;return;}ids.forEach(id=>state.selectedIds.add(id));}else state.selectedIds.clear();renderList();};
   $("#tag-filter").onclick=()=>openTags(state.page=== "papers"?"paper":"");$("#clear-tag-filter").onclick=()=>applyTagFilter("");renderTagFilter();
@@ -72,7 +170,7 @@ function catalogTags(item){return WorkmoireTags.labels(item.tags,item.kind);}
 function catalogRow(item,context=false){
   const rowKey=item.id||"draft",tags=catalogTags(item),title=item.title||"未命名文档",selected=state.current&&(state.current.id===item.id);
   return '<div class="document-row '+(selected?'is-selected ':'')+(context?'catalog-context-row':'')+'" data-row-key="'+rowKey+'" '+(!context?'data-result-row="true"':'')+'>'+(!context?'<label class="row-checkbox"><input type="checkbox" data-select="'+item.id+'" '+(state.selectedIds.has(item.id)?'checked':'')+' aria-label="选择 '+esc(title)+'"></label>':'')+
-   '<button class="document-open" '+(item.id?'data-open="'+item.id+'"':'data-open-draft')+'><div class="document-row-title">'+icon(documentIcon(item.kind))+'<strong>'+esc(title)+'</strong></div><div class="document-row-summary"><p>'+esc(plainPreview(item))+'</p><time>'+(item.id?esc(relative(item.updated_at)):'未保存')+'</time></div></button>'+
+   (item.id?'<a class="document-open" data-open="'+item.id+'" href="'+documentPath(item.id)+'"'+(selected?' aria-current="page"':'')+'>':'<button class="document-open" data-open-draft>')+'<div class="document-row-title">'+icon(documentIcon(item.kind))+'<strong>'+esc(title)+'</strong></div><div class="document-row-summary"><p>'+esc(plainPreview(item))+'</p><time>'+(item.id?esc(relative(item.updated_at)):'未保存')+'</time></div>'+(item.id?'</a>':'</button>')+
    '<div class="row-actions"><button class="row-tags-button" data-manage-tags="'+rowKey+'" title="管理标签" aria-label="管理标签：'+esc(title)+'">'+icon('bookmark')+'</button><button class="pin-button '+(item.pinned?'is-pinned':'')+'" '+(item.id?'data-pin="'+item.id+'"':'disabled')+' title="'+(item.id?(item.pinned?'取消置顶':'置顶'):'保存后可置顶')+'" aria-label="'+(item.pinned?'取消置顶':'置顶')+'">'+icon('pin')+'</button></div>'+
    ((tags.length||item.task_total||item.status==='done')?'<div class="catalog-row-footer"><div class="catalog-row-tags">'+tags.slice(0,2).map(tag=>'<button class="catalog-tag bookmark-tag" data-tag-color="'+WorkmoireTags.color(tag)+'" data-filter-tag="'+esc(tag)+'" title="筛选标签：'+esc(tag)+'">'+esc(tag)+'</button>').join('')+(tags.length>2?'<button class="catalog-tags-more" data-manage-tags="'+rowKey+'" aria-label="查看全部 '+tags.length+' 个标签">+'+(tags.length-2)+'</button>':'')+'</div><div class="catalog-row-progress">'+(item.task_total?icon('task')+item.task_done+' / '+item.task_total:'')+(item.status==='done'?'<span>已完成</span>':'')+'</div></div>':'')+'</div>';
 }
@@ -84,7 +182,11 @@ function renderList(){
   const rows=state.items.map(item=>current?.id===item.id?{...item,...current}:item),context=current&&!rows.some(item=>item.id===current.id)?current:null;
   const lookup=new Map([...rows,...(context?[context]:[])].map(item=>[String(item.id||'draft'),item]));
   root.innerHTML=(context?'<div class="catalog-context-label">'+(context.id?'当前打开 · 不在本页列表中':'新文档草稿')+'</div>'+catalogRow(context,true)+(rows.length?'<div class="catalog-context-label">'+(state.tag||state.query||state.untagged?'筛选结果':'已保存的文档')+'</div>':''):'')+(rows.length?rows.map(item=>catalogRow(item)).join(''):context?'':'<div class="list-empty">'+icon('document')+'<strong>'+((state.query||state.tag||state.untagged)?'没有匹配的文档':'暂无文档')+'</strong><p>'+((state.tag||state.untagged)?'更换标签或清除筛选查看其他文档。':state.query?'尝试其他关键词。':state.page==='papers'?'点击“上传 PDF 或链接”添加论文。':'点击“新建文档”创建。')+'</p></div>');
-  root.querySelectorAll('[data-open]').forEach(button=>button.onclick=()=>openDocument(button.dataset.open));
+  root.querySelectorAll('[data-open]').forEach(link=>link.onclick=event=>{
+    if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    openDocument(link.dataset.open);
+  });
   root.querySelector('[data-open-draft]')?.addEventListener('click',()=>{document.body.classList.add('has-document');dockBugReport();});
   root.querySelectorAll('[data-filter-tag]').forEach(button=>button.onclick=()=>applyTagFilter(button.dataset.filterTag));
   root.querySelectorAll('[data-manage-tags]').forEach(button=>button.onclick=()=>openRowTags(lookup.get(button.dataset.manageTags),button));
@@ -128,10 +230,64 @@ async function openRowTags(row,anchor){
 }
 
 function renderSelection(){const count=state.selectedIds.size;$("#bulk-actions")?.classList.toggle("is-hidden",!count);if($("#bulk-count"))$("#bulk-count").textContent="已选 "+count;const all=$("#select-all");if(all){all.checked=Boolean(state.items.length&&state.items.every(x=>state.selectedIds.has(x.id)));all.indeterminate=!all.checked&&count>0;}}
-async function bulkAction(action){if(!canLeave())return;const ids=[...state.selectedIds];if(!ids.length)return;if(action==="trash"&&!window.confirm("将选中的 "+ids.length+" 份文档移入回收站？"))return;try{await post("/api/items/bulk",{ids,action,status:"done"});if(state.current&&ids.includes(state.current.id)){if(action==="trash")resetCurrent();else{const data=await api("/api/items/"+state.current.id);state.current=data.item;state.baseline=snapshot(data.item);}renderEditor();}if(await loadItems())renderList();refreshSidebar();toast(action==="trash"?"已移入回收站":"已标记完成");}catch(error){toast(error.message,true);}}
-async function openDocument(id,force=false){if(!force&&Number(id)===state.current?.id){document.body.classList.add("has-document");dockBugReport();return;}if(!force&&!canLeave())return;try{const result=await api("/api/items/"+encodeURIComponent(id));if(!["documents","papers"].includes(state.page)){await goPage(result.item.kind==="paper"?"papers":"documents",true);}destroyEditor();state.current=result.item;state.baseline=snapshot(result.item);state.pendingFiles=[];state.pendingLinks=[];state.changes=0;renderList();renderEditor();}catch(error){toast(error.message,true);}}
+async function bulkAction(action){if(!canLeave())return;const ids=[...state.selectedIds];if(!ids.length)return;if(action==="trash"&&!window.confirm("将选中的 "+ids.length+" 份文档移入回收站？"))return;try{await post("/api/items/bulk",{ids,action,status:"done"});if(state.current&&ids.includes(state.current.id)){if(action==="trash"){resetCurrent();recordLocation(pagePaths[state.page],"replace");document.title="Workmoire";}else{const data=await api("/api/items/"+state.current.id);state.current=data.item;state.baseline=snapshot(data.item);}renderEditor();}if(await loadItems())renderList();refreshSidebar();toast(action==="trash"?"已移入回收站":"已标记完成");}catch(error){toast(error.message,true);}}
+async function openDocument(id,force=false,options={}){
+  if(!force&&String(id)===String(state.current?.id)){
+    document.body.classList.add("has-document");
+    dockBugReport();
+    return;
+  }
+  if(!force&&!canLeave())return;
+  abortDocumentRequest();
+  const controller=new AbortController();
+  const origin=state.current,changes=state.changes,showStatus=options.direct&&!origin;
+  if(showStatus){
+    setPage(options.page||"documents",options.filters);
+    renderWorkspace();
+    routeStatus("正在打开文档",id);
+  }
+  documentRequest=controller;
+  try{
+    const {item}=await api("/api/items/"+encodeURIComponent(id),{signal:controller.signal});
+    if(documentRequest!==controller||!state.authenticated)return;
+    if(origin&&origin===state.current&&(changes!==state.changes||state.saving||state.editor?.isComposing())&&!canLeave()){
+      if(options.direct&&activeEntry)history.replaceState({workmoire:activeEntry},"",activeEntry.path);
+      return;
+    }
+    const catalogueOpen=["documents","papers"].includes(state.page)&&Boolean($("#item-list"));
+    const page=options.page||(catalogueOpen&&!showStatus?state.page:item.kind==="paper"?"papers":"documents");
+    const rebuild=!catalogueOpen||showStatus||page!==state.page||
+      options.filters&&Object.keys(catalogueFilters()).some(key=>options.filters[key]!==state[key]);
+    if(!options.direct)rememberCatalogue();
+    if(rebuild){
+      setPage(page,options.filters);
+      renderWorkspace();
+    }
+    documentRequest=null;
+    state.current=item;
+    state.baseline=snapshot(item);
+    state.pendingFiles=[];
+    state.pendingLinks=[];
+    state.changes=0;
+    recordLocation(documentPath(id),options.history);
+    document.title=(item.title||"未命名文档")+" · Workmoire";
+    renderEditor();
+    renderList();
+    if(rebuild)loadCatalogue();
+  }catch(error){
+    if(documentRequest!==controller||error.name==="AbortError"||!state.authenticated)return;
+    if(options.direct){
+      setPage(options.page||"documents",options.filters);
+      renderWorkspace();
+      recordLocation(documentPath(id),"replace");
+      document.title="文档不可用 · Workmoire";
+      routeStatus(error.status===404?"文档不存在或已移入回收站":"暂时无法打开文档",id,error.status!==404);
+      loadCatalogue();
+    }else toast(error.message,true);
+  }finally{if(documentRequest===controller)documentRequest=null;}
+}
 function openTemplates(){if(!state.authenticated)return;setNavigation(false);$("#template-grid").innerHTML=templates.map(t=>'<button class="template-card" data-template="'+t.key+'"><span class="template-symbol">'+icon(t.symbol)+'</span><strong>'+t.name+'</strong><span>'+t.caption+'</span></button>').join("");$("#template-dialog").showModal();$$("[data-template]").forEach(button=>button.onclick=()=>{if(button.dataset.template==="paper"){$("#template-dialog").close();openPaper();}else newDocument(button.dataset.template);});}
-async function newDocument(templateKey="blank",overrides={},leaveConfirmed=false){if(!leaveConfirmed&&!canLeave())return;const template=templates.find(t=>t.key===templateKey)||templates[0];const page=template.kind==="paper"?"papers":"documents";$("#template-dialog").close();if(!["documents","papers"].includes(state.page)||state.page!==page)await goPage(page,true);else writeDraft();destroyEditor();state.current={id:null,kind:template.kind,title:template.title,content:template.content,tags:template.tags,summary:"",status:"inbox",priority:2,pinned:false,parent_id:null,due_date:"",entry_date:"",updated_at:"",...overrides,creation_key:newCreationKey()};if(state.current.kind!=="paper")state.current.kind="note";state.current.tags=WorkmoireTags.labels(state.current.tags,state.current.kind).join(",");state.baseline=snapshot({...state.current,title:"",content:"",tags:""});state.pendingFiles=[];state.pendingLinks=[];state.changes=0;state.mode="write";renderList();renderEditor(true);changed();}
+async function newDocument(templateKey="blank",overrides={},leaveConfirmed=false){if(!leaveConfirmed&&!canLeave())return;const template=templates.find(t=>t.key===templateKey)||templates[0];const page=template.kind==="paper"?"papers":"documents";$("#template-dialog").close();if(!["documents","papers"].includes(state.page)||state.page!==page)await goPage(page,true);else writeDraft();abortDocumentRequest();recordLocation(pagePaths[page]);document.title="新文档 · Workmoire";destroyEditor();state.current={id:null,kind:template.kind,title:template.title,content:template.content,tags:template.tags,summary:"",status:"inbox",priority:2,pinned:false,parent_id:null,due_date:"",entry_date:"",updated_at:"",...overrides,creation_key:newCreationKey()};if(state.current.kind!=="paper")state.current.kind="note";state.current.tags=WorkmoireTags.labels(state.current.tags,state.current.kind).join(",");state.baseline=snapshot({...state.current,title:"",content:"",tags:""});state.pendingFiles=[];state.pendingLinks=[];state.changes=0;state.mode="write";renderList();renderEditor(true);changed();}
 function editorTools(){
   const tool=(command,label,name)=>'<button type="button" data-command="'+command+'" data-tooltip="'+label+'" aria-label="'+label+'">'+icon(name)+'</button>';
   const option=(command,label,name)=>'<button type="button" data-command="'+command+'" data-tooltip="'+label+'" aria-label="'+label+'">'+icon(name)+'<span>'+label+'</span></button>';
@@ -165,7 +321,7 @@ function renderEditor(focus=false){
   $("#assistant-content").onclick=openAssistant;$("#assistant-content").disabled=!state.assistant?.available;$("#assistant-content").title=state.assistant?.available?"让 Codex 整理这份文档":"当前未配置可用的 Codex";
   $("#export-markdown").onclick=exportMarkdown;
   $("#delete-document").onclick=deleteDocument;$("#duplicate-document").onclick=()=>{const item=collect();newDocument(item.kind==="paper"?"paper":"blank",{...snapshot(item),id:null,title:(item.title||"未命名文档")+" · 副本",parent_id:null,pinned:false});};
-  $("#document-link-button").onclick=openLinkPicker;$("#add-relation").onclick=openLinkPicker;$("#add-attachment").onclick=()=>chooseAsset("any");$("#back-to-list").onclick=()=>{writeDraft();document.body.classList.remove("has-document");dockBugReport();renderList();};
+  $("#document-link-button").onclick=openLinkPicker;$("#add-relation").onclick=openLinkPicker;$("#add-attachment").onclick=()=>chooseAsset("any");$("#back-to-list").onclick=()=>{if(!state.current?.id){writeDraft();document.body.classList.remove("has-document");dockBugReport();renderList();return;}goPage(state.page,false,catalogueFilters());};
   root.querySelectorAll("[data-command]").forEach(button=>button.onclick=()=>{root.querySelectorAll(".insert-menu").forEach(menu=>menu.open=false);editorCommand(button.dataset.command);});
   root.querySelectorAll(".insert-menu").forEach(menu=>menu.ontoggle=()=>{if(menu.open)root.querySelectorAll(".insert-menu[open]").forEach(other=>{if(other!==menu)other.open=false;});positionInsertMenu(menu);});
   root.querySelectorAll("[data-command]").forEach(button=>button.addEventListener("mousedown",event=>event.preventDefault()));
@@ -177,7 +333,7 @@ function renderEditor(focus=false){
   $("#copy-stale-draft")?.addEventListener("click",()=>copyText((draft.title?"# "+draft.title+"\n\n":"")+(draft.content||"")));$("#dismiss-draft")?.addEventListener("click",()=>{clearDraft(state.current);$("#draft-notice").classList.add("is-hidden");});
   root.onpaste=event=>{if(!event.defaultPrevented&&!event.target.closest(".rich-document"))pasteAsset(event);};root.ondragover=event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault();};root.ondrop=event=>{if(!event.defaultPrevented&&event.dataTransfer.files.length){event.preventDefault();uploadAsset(event.dataTransfer.files[0]);}};
   state.outline=WorkmoireOutline.create({editor:state.editor,body:root.querySelector(".document-body"),rail:$("#document-outline"),toggle:$("#outline-toggle")});
-  setMode(state.mode);updateSaveState();updateWordCount();syncEditorTools();loadDocumentDetails();dockBugReport();
+  setMode(state.mode);updateSaveState();updateWordCount();syncEditorTools();if(state.inspector)loadDocumentDetails();dockBugReport();
   state.reader=WorkmoirePaperDesk.create({root:root.querySelector(".document-editor"),editor:state.editor,getItem:()=>state.current,toggle:$("#paper-desk-toggle"),getFocus:()=>state.focus,setFocus:setFocusMode,setWrite:()=>setMode("write"),copy:copyText,notify:toast,save:saveDocument,capture:uploadPDFCapture});
   state.saveControls=WorkmoireAutosave.mount({root:root.querySelector(".document-editor"),controller:autosave,save:saveDocument});
   if(focus){$("#edit-title").focus();}else state.editor.measure();
@@ -217,7 +373,7 @@ function syncFocusLayout(){
 }
 function setFocusMode(value){if(value&&(!state.current||!state.editor))return;const anchor=focusScrollAnchor();state.focus=Boolean(value);if(state.focus){state.focusTools=false;const notice=$("#toast");if(notice.textContent==="已保存"&&!notice.classList.contains("is-error")){clearTimeout(notice.timer);notice.classList.add("is-hidden");}}document.body.classList.toggle('focus-mode',state.focus);state.outline?.resize?.();syncFocusLayout();syncEditorTools();updateSaveState();updateWordCount();restoreFocusAnchor(anchor);}
 
-function toggleInspector(){state.inspector=!state.inspector;$("#doc-inspector").classList.toggle("is-hidden",!state.inspector);$("#inspector-toggle").setAttribute("aria-expanded",String(state.inspector));fitTitle();state.editor.measure();}
+function toggleInspector(){state.inspector=!state.inspector;$("#doc-inspector").classList.toggle("is-hidden",!state.inspector);$("#inspector-toggle").setAttribute("aria-expanded",String(state.inspector));fitTitle();state.editor.measure();if(state.inspector)loadDocumentDetails();else detailsRequest?.abort();}
 function setMode(mode){const anchor=state.focus?focusScrollAnchor():null;state.mode=mode==="read"?"read":"write";localStorage.setItem("workmoire:editor-mode",state.mode);$("#rich-editor").dataset.mode=state.mode;$("#edit-title").readOnly=state.mode==="read";$("#editor")?.querySelectorAll(".view-modes [data-mode]").forEach(button=>{const active=button.dataset.mode===state.mode;button.classList.toggle("is-active",active);button.setAttribute("aria-pressed",String(active));});state.editor?.setEditable(state.mode==="write");syncFocusLayout();syncEditorTools();if(anchor)restoreFocusAnchor(anchor);}
 function updateSaveState(){
  syncWarning?.sync();const badge=$("#save-state");if(!badge||!state.current||!state.editor)return;
@@ -266,13 +422,13 @@ async function performSaveDocument({automatic=false}={}){
       Object.assign(current,result.item);const latest=snapshot(collect());
       result=await api("/api/items/"+current.id,{method:"PUT",signal:AbortSignal.timeout(30000),body:JSON.stringify({...latest,base_updated_at:result.item.updated_at,autosave:true})});
     }
-    const live=snapshot(collect());Object.assign(current,result.item);if(state.changes!==version||result.replayed)Object.assign(current,live,{kind:result.item.kind});else{for(const [id,key] of [["edit-title","title"],["edit-summary","summary"],["edit-status","status"],["edit-due","due_date"]])if($("#"+id))$("#"+id).value=result.item[key]||"";}delete current.creation_key;delete current.creation_attempted;fitTitle();state.baseline=snapshot(result.item);state.editor.markBaseline(result.item);
+    const live=snapshot(collect());Object.assign(current,result.item);if(wasNew)recordLocation(documentPath(current.id));document.title=(live.title||current.title||"未命名文档")+" · Workmoire";if(state.changes!==version||result.replayed)Object.assign(current,live,{kind:result.item.kind});else{for(const [id,key] of [["edit-title","title"],["edit-summary","summary"],["edit-status","status"],["edit-due","due_date"]])if($("#"+id))$("#"+id).value=result.item[key]||"";}delete current.creation_key;delete current.creation_attempted;fitTitle();state.baseline=snapshot(result.item);state.editor.markBaseline(result.item);
     const failures=[];
     for(const id of pendingFiles){try{await api("/api/files/"+id,{method:"PATCH",body:JSON.stringify({item_id:current.id})});state.pendingFiles=state.pendingFiles.filter(x=>x!==id);}catch{failures.push("附件关联");}}
     for(const id of pendingLinks){try{await post("/api/items/"+current.id+"/links",{target_id:id});state.pendingLinks=state.pendingLinks.filter(x=>x!==id);}catch{failures.push("文档关联");}}
     try{if(!wasNew||JSON.parse(localStorage.getItem(oldDraftKey)||'null')?.creation_key===requestedCreationKey)localStorage.removeItem(oldDraftKey);}catch{}clearDraft(current);if(state.changes!==version||result.replayed&&dirty())writeDraft();
     $("#draft-notice").classList.add("is-hidden");$("#conflict-notice").classList.add("is-hidden");
-    try{if(await loadItems())renderList();refreshSidebar();loadDocumentDetails();}catch{if(!automatic)toast("文档已保存，列表暂未刷新");}
+    try{if(await loadItems())renderList();refreshSidebar();if(state.inspector)loadDocumentDetails();}catch{if(!automatic)toast("文档已保存，列表暂未刷新");}
     if(wasNew)$("#document-history").innerHTML='<span class="quiet">下次保存时保留旧版本。</span>';
     outcome=failures.length?{status:"error",retryable:true}:{status:"saved"};if(!automatic)toast(failures.length?"正文已保存，部分关联失败；请再保存重试。":"已保存");
   }catch(error){
@@ -280,7 +436,7 @@ async function performSaveDocument({automatic=false}={}){
   }finally{state.saving=false;if($("#save-content"))$("#save-content").disabled=false;if(!automatic)autosave.manualFinished(outcome,current);updateSaveState();}
   return outcome;
 }
-async function deleteDocument(){if(!state.current)return;if(!state.current.id){if(canLeave()){clearDraft(state.current);resetCurrent();renderEditor();}return;}if(!window.confirm("把这份文档移入回收站？未保存的修改会留在本机草稿。"))return;try{writeDraft();await api("/api/items/"+state.current.id,{method:"DELETE"});resetCurrent();renderEditor();if(await loadItems())renderList();refreshSidebar();toast("已移入回收站，可以恢复");}catch(error){toast(error.message,true);}}
+async function deleteDocument(){if(!state.current)return;if(!state.current.id){if(canLeave()){clearDraft(state.current);resetCurrent();renderEditor();}return;}if(!window.confirm("把这份文档移入回收站？未保存的修改会留在本机草稿。"))return;try{writeDraft();const item=state.current;await api("/api/items/"+item.id,{method:"DELETE"});if(state.current!==item)return;resetCurrent();recordLocation(pagePaths[state.page],"replace");document.title="Workmoire";renderEditor();if(await loadItems())renderList();refreshSidebar();toast("已移入回收站，可以恢复");}catch(error){toast(error.message,true);}}
 function lineDiff(before,after){
  const left=String(before||'').split('\n'),right=String(after||'').split('\n');
  if(left.length>500||right.length>500)return [{type:'removed',text:'正文较长，打开两个版本查看完整内容。'},{type:'added',text:'当前版本：'+right.length+' 行；旧版本：'+left.length+' 行。'}];
@@ -320,17 +476,23 @@ function openRevisionPreview(item,revisions,index){
   dialog.append(card);document.body.append(dialog);const close=()=>dialog.close();card.querySelectorAll('.revision-close').forEach(button=>button.onclick=close);card.querySelector('#revision-restore').onclick=async()=>{if(!canLeave()||!window.confirm('恢复此版本？当前已保存内容会保留到历史中。'))return;try{const result=await post('/api/items/'+item.id+'/revisions/'+revision.id+'/restore',{});clearDraft(item);state.current=result.item;state.baseline=snapshot(result.item);dialog.close();renderEditor();if(await loadItems())renderList();toast('已恢复历史版本');}catch(error){toast(error.message,true);}};dialog.addEventListener('close',()=>dialog.remove());dialog.addEventListener('click',event=>{if(event.target===dialog)close();});dialog.showModal();
 }
 async function loadDocumentDetails(){
-  const item=state.current;if(!item)return;
+  const item=state.current;if(!item||!state.inspector)return;
+  detailsRequest?.abort();
+  const controller=new AbortController();
+  detailsRequest=controller;
+  const request=path=>api(path,{signal:controller.signal});
+  const current=()=>!controller.signal.aborted&&state.current===item;
   const assets=$("#document-assets"),relations=$("#document-relations"),history=$("#document-history");
   if(!item.id){assets.innerHTML='<span class="quiet">点击“＋”上传附件，或粘贴图片。</span>';relations.innerHTML=state.pendingLinks.length?'<span class="quiet">'+state.pendingLinks.length+' 份文档将在保存时关联。</span>':'<span class="quiet">点击“＋”插入文档链接，保存后建立关联。</span>';history.innerHTML='<span class="quiet">保存后自动保留旧版本。</span>';}else{
     const jobs=[
-      api("/api/files?item_id="+item.id).then(data=>{if(state.current!==item||assets!==$("#document-assets"))return;assets.innerHTML=data.files.length?data.files.map(file=>'<div class="asset-row"><a href="/files/'+file.id+'" target="_blank" rel="noopener">'+icon(file.content_type==="application/pdf"?"book":"document")+'<span>'+esc(file.name)+'</span></a><button data-insert-asset="'+file.id+'" title="插入正文">＋</button><button data-trash-asset="'+file.id+'" title="移入回收站">×</button></div>').join(""):'<span class="quiet">点击“＋”上传附件，或将图片粘贴到编辑器。</span>';assets.querySelectorAll("[data-insert-asset]").forEach(button=>button.onclick=()=>{const file=data.files.find(f=>f.id===button.dataset.insertAsset);insertAsset(file,file.content_type);});assets.querySelectorAll("[data-trash-asset]").forEach(button=>button.onclick=async()=>{if(!window.confirm("将附件移入回收站？正文中的引用将暂时无法预览。"))return;try{await api("/api/files/"+button.dataset.trashAsset,{method:"DELETE"});loadDocumentDetails();toast("附件已移入回收站");}catch(error){toast(error.message,true);}});}),
-      api("/api/items/"+item.id+"/links").then(data=>{if(state.current!==item||relations!==$("#document-relations"))return;relations.innerHTML=data.items.length?data.items.map(link=>'<div class="relation-chip"><button data-open-relation="'+link.id+'">'+icon("document")+esc(link.title)+'</button><button data-unlink="'+link.id+'" title="解除关联">×</button></div>').join(""):'<span class="quiet">点击“＋”插入文档链接，保存后建立关联。</span>';relations.querySelectorAll("[data-open-relation]").forEach(button=>button.onclick=()=>openDocument(button.dataset.openRelation));relations.querySelectorAll("[data-unlink]").forEach(button=>button.onclick=async()=>{try{await api("/api/items/"+item.id+"/links/"+button.dataset.unlink,{method:"DELETE"});loadDocumentDetails();}catch(error){toast(error.message,true);}});}),
-      api("/api/items/"+item.id+"/revisions").then(data=>{if(state.current!==item||history!==$("#document-history"))return;history.innerHTML=data.revisions.length?data.revisions.map((rev,index)=>'<button class="revision-row" data-revision-index="'+index+'"><span>'+esc(new Date(rev.created_at).toLocaleString("zh-CN"))+'</span><small>'+esc(rev.title)+'</small><em>查看改动</em></button>').join(""):'<span class="quiet">保存改动后自动保留历史版本。</span>';history.querySelectorAll("[data-revision-index]").forEach(button=>button.onclick=()=>openRevisionPreview(item,data.revisions,Number(button.dataset.revisionIndex)));})
+      request("/api/files?item_id="+item.id).then(data=>{if(!current()||assets!==$("#document-assets"))return;assets.innerHTML=data.files.length?data.files.map(file=>'<div class="asset-row"><a href="/files/'+file.id+'" target="_blank" rel="noopener">'+icon(file.content_type==="application/pdf"?"book":"document")+'<span>'+esc(file.name)+'</span></a><button data-insert-asset="'+file.id+'" title="插入正文">＋</button><button data-trash-asset="'+file.id+'" title="移入回收站">×</button></div>').join(""):'<span class="quiet">点击“＋”上传附件，或将图片粘贴到编辑器。</span>';assets.querySelectorAll("[data-insert-asset]").forEach(button=>button.onclick=()=>{const file=data.files.find(f=>f.id===button.dataset.insertAsset);insertAsset(file,file.content_type);});assets.querySelectorAll("[data-trash-asset]").forEach(button=>button.onclick=async()=>{if(!window.confirm("将附件移入回收站？正文中的引用将暂时无法预览。"))return;try{await api("/api/files/"+button.dataset.trashAsset,{method:"DELETE"});loadDocumentDetails();toast("附件已移入回收站");}catch(error){toast(error.message,true);}});}),
+      request("/api/items/"+item.id+"/links").then(data=>{if(!current()||relations!==$("#document-relations"))return;relations.innerHTML=data.items.length?data.items.map(link=>'<div class="relation-chip"><button data-open-relation="'+link.id+'">'+icon("document")+esc(link.title)+'</button><button data-unlink="'+link.id+'" title="解除关联">×</button></div>').join(""):'<span class="quiet">点击“＋”插入文档链接，保存后建立关联。</span>';relations.querySelectorAll("[data-open-relation]").forEach(button=>button.onclick=()=>openDocument(button.dataset.openRelation));relations.querySelectorAll("[data-unlink]").forEach(button=>button.onclick=async()=>{try{await api("/api/items/"+item.id+"/links/"+button.dataset.unlink,{method:"DELETE"});loadDocumentDetails();}catch(error){toast(error.message,true);}});}),
+      request("/api/items/"+item.id+"/revisions").then(data=>{if(!current()||history!==$("#document-history"))return;history.innerHTML=data.revisions.length?data.revisions.map((rev,index)=>'<button class="revision-row" data-revision-index="'+index+'"><span>'+esc(new Date(rev.created_at).toLocaleString("zh-CN"))+'</span><small>'+esc(rev.title)+'</small><em>查看改动</em></button>').join(""):'<span class="quiet">保存改动后自动保留历史版本。</span>';history.querySelectorAll("[data-revision-index]").forEach(button=>button.onclick=()=>openRevisionPreview(item,data.revisions,Number(button.dataset.revisionIndex)));})
     ];
-    const outcomes=await Promise.allSettled(jobs);outcomes.forEach((outcome,index)=>{if(outcome.status==="rejected"&&state.current===item)[assets,relations,history][index].innerHTML='<span class="quiet">暂时无法加载，请重新打开文档。</span>';});
+    const outcomes=await Promise.allSettled(jobs);outcomes.forEach((outcome,index)=>{if(outcome.status==="rejected"&&current())[assets,relations,history][index].innerHTML='<span class="quiet">暂时无法加载，请重新打开文档。</span>';});
   }
-  try{const data=await api("/api/item-candidates?mode=parent&limit=50&exclude_id="+(item.id||0)+(item.parent_id?"&selected_id="+item.parent_id:""));if(state.current!==item)return;const select=$("#edit-parent"),previous=select.value,rows=[...(data.selected?[data.selected]:[]),...data.items],unique=[...new Map(rows.map(x=>[x.id,x])).values()];select.innerHTML='<option value="">无上级文档</option>'+unique.map(x=>'<option value="'+x.id+'">'+esc(x.title)+'</option>').join("");select.value=previous;}catch{}
+  if(!current())return;
+  try{const data=await request("/api/item-candidates?mode=parent&limit=50&exclude_id="+(item.id||0)+(item.parent_id?"&selected_id="+item.parent_id:""));if(!current())return;const select=$("#edit-parent"),previous=select.value,rows=[...(data.selected?[data.selected]:[]),...data.items],unique=[...new Map(rows.map(x=>[x.id,x])).values()];select.innerHTML='<option value="">无上级文档</option>'+unique.map(x=>'<option value="'+x.id+'">'+esc(x.title)+'</option>').join("");select.value=previous;}catch{}finally{if(detailsRequest===controller)detailsRequest=null;}
 }
 function chooseAsset(type){state.mediaType=type;const input=$("#asset-input");input.accept=type==="pdf"?"application/pdf,.pdf":type==="image"?"image/png,image/jpeg,image/gif,image/webp":"";input.value="";input.click();}
 async function uploadAsset(file,reservation=null){if(!file||!state.current)return;if(file.size>64*1024*1024){toast("单个附件最大 64 MB",true);return;}const target=state.current,linkedId=target.id;reservation=reservation||state.editor.createBookmark();const progressBox=document.createElement("div");progressBox.className="asset-transfer-card";document.body.append(progressBox);const progress=WorkmoireProgress.panel(progressBox,"上传 "+file.name);progress.stage("准备上传","",1);state.pendingTransfers++;try{const result=await WorkmoireProgress.upload(file,{itemId:linkedId,onProgress:event=>progress.transfer(event),onTransferComplete:()=>progress.stage("文件已发送，等待服务器确认","upload-ack",2)});progress.done("附件上传完成");if(state.current!==target){toast("附件已上传，可在附件管理中找到");return;}if(!linkedId)state.pendingFiles.push(result.id);insertAsset({id:result.id,name:file.name},file.type||(/\.pdf$/i.test(file.name)?"application/pdf":""),reservation);$("#media-dialog").close();loadDocumentDetails();toast("已插入附件，保存文档后保留正文引用");}catch(error){toast(error.message,true);}finally{state.pendingTransfers--;reservation?.release();progress.destroy();progressBox.remove();}}
@@ -374,7 +536,7 @@ function refreshSidebar(){renderTagFilter();}
 function renderTagFilter(){const button=$("#tag-filter");if(!button)return;button.querySelector("span").textContent=state.tag|| (state.untagged?"无标签":"标签");button.classList.toggle("is-active",Boolean(state.tag||state.untagged));button.classList.toggle("bookmark-tag",Boolean(state.tag));if(state.tag)button.dataset.tagColor=WorkmoireTags.color(state.tag);else delete button.dataset.tagColor;$("#clear-tag-filter").classList.toggle("is-hidden",!state.tag&&!state.untagged);}
 async function applyTagFilter(tag,untagged=false){
   if(!["documents","papers"].includes(state.page)){if(!await goPage("documents"))return;}
-  state.tag=tag;state.untagged=untagged;renderTagFilter();setNavigation(false);if(innerWidth<=760){document.body.classList.remove("has-document");dockBugReport();}
+  if(innerWidth<=760&&state.current?.id){await goPage(state.page,false,{...catalogueFilters(),tag,untagged});return;}state.tag=tag;state.untagged=untagged;renderTagFilter();setNavigation(false);if(innerWidth<=760){document.body.classList.remove("has-document");dockBugReport();}
   try{if(await loadItems())renderList();}catch(error){toast(error.message,true);}
 }
 function openTags(kind=""){
