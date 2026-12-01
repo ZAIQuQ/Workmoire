@@ -377,6 +377,7 @@ kbd { font-family: var(--ui-font); font-weight: 400; }
 .search-box input::placeholder { color: var(--muted); }
 .keycap { border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 11px; color: var(--muted); padding: 4px 6px; }
 .search-results { max-height: 60vh; overflow: auto; padding: 8px 0; }
+.search-more { display: block; margin: 12px auto 4px; }
 .search-result { display: flex; gap: 13px; padding: 16px 11px; width: 100%; border-radius: var(--radius-md); text-align: left; text-decoration: none !important; }
 .search-result:hover { background: var(--surface); }
 .search-result > .icon { width: 18px; height: 18px; color: var(--muted); margin-top: 4px; }

@@ -9,20 +9,28 @@ function readLocation(){
   const id=/^\/documents\/([1-9][0-9]{0,18})$/.exec(location.pathname)?.[1];
   const saved=history.state?.workmoire;
   const page=Object.keys(pagePaths).find(name=>pagePaths[name]===location.pathname);
-  return {id,page:page||(id?saved?.page:null),filters:saved?.filters};
+  return {id,page:page||(id?saved?.page:null),filters:saved?.filters,catalogueView:saved?.catalogueView};
 }
 function catalogueFilters(){
   return {query:state.query,tag:state.tag,untagged:state.untagged,status:state.status,sort:state.sort};
 }
+function visibleCatalogueRow(){
+  const list=$("#item-list");
+  if(!list?.getClientRects().length)return null;
+  const top=list.getBoundingClientRect().top;
+  const row=[...list.querySelectorAll("[data-result-row]")].find(node=>node.getBoundingClientRect().bottom>top+1);
+  return row?{id:row.dataset.rowKey,offset:row.getBoundingClientRect().top-top,loaded:state.items.length}:null;
+}
 function rememberCatalogue(){
   if(activeEntry?.path!==location.pathname)return;
-  activeEntry={...activeEntry,filters:catalogueFilters()};
+  activeEntry={...activeEntry,filters:catalogueFilters(),catalogueView:visibleCatalogueRow()||activeEntry.catalogueView};
   history.replaceState({workmoire:activeEntry},"",location.href);
 }
 function recordLocation(path,mode="push"){
   const position=history.state?.workmoire?.position??0;
   const push=mode==="push"&&path!==location.pathname;
-  const entry={path,position:position+(push?1:0),page:state.page,filters:catalogueFilters()};
+  const catalogueView=path===location.pathname?history.state?.workmoire?.catalogueView:null;
+  const entry={path,position:position+(push?1:0),page:state.page,filters:catalogueFilters(),catalogueView};
   history[push?"pushState":"replaceState"]({workmoire:entry},"",path);
   activeEntry=entry;
 }
@@ -38,9 +46,10 @@ function routeStatus(message,id,canRetry=false){
 }
 async function restoreLocation(){
   const route=readLocation();
-  if(route.id)return openDocument(route.id,true,{history:"replace",direct:true,page:route.page,filters:route.filters});
-  return goPage(route.page||"documents",true,{...route.filters,history:"replace"});
+  if(route.id)return openDocument(route.id,true,{history:"replace",direct:true,page:route.page,filters:route.filters,catalogueView:route.catalogueView});
+  return goPage(route.page||"documents",true,{...route.filters,history:"replace",catalogueView:route.catalogueView});
 }
+window.addEventListener("pagehide",rememberCatalogue);
 window.addEventListener("popstate",()=>{
   if(restoringHistory){restoringHistory=false;return;}
   if(!state.authenticated)return;
@@ -129,9 +138,21 @@ function setPage(page,options={}){
   $$(".nav-item").forEach(el=>el.classList.toggle("is-active",el.dataset.page===page));
   setNavigation(false);
 }
-async function loadCatalogue(){
+async function loadCatalogue(view=null){
   const root=$("#item-list");
-  try{if(await loadItems())renderList();}catch(error){if(root===$("#item-list"))toast(error.message,true);}
+  const loaded=Number.isInteger(view?.loaded)?Math.max(50,view.loaded):50;
+  try{
+    if(!await loadItems(false,Math.min(500,loaded)))return;
+    renderList();
+    while(root===$("#item-list")&&state.cursor&&state.items.length<loaded){
+      if(!await loadItems(true,Math.min(500,loaded-state.items.length)))return;
+      renderList();
+    }
+    if(root===$("#item-list")&&Number.isFinite(view?.offset)){
+      const row=[...root.querySelectorAll("[data-result-row]")].find(node=>node.dataset.rowKey===view.id);
+      if(row)root.scrollTop+=row.getBoundingClientRect().top-root.getBoundingClientRect().top-view.offset;
+    }
+  }catch(error){if(root===$("#item-list"))toast(error.message,true);}
 }
 async function goPage(page,force=false,options={}){
   if(!force&&!canLeave())return false;
@@ -146,7 +167,7 @@ async function goPage(page,force=false,options={}){
     else{
       renderWorkspace();
       renderEditor();
-      await loadCatalogue();
+      await loadCatalogue(options.catalogueView);
     }
   }catch(error){toast(error.message,true);}
   return true;
@@ -162,7 +183,7 @@ function renderWorkspace(){
   $("#tag-filter").onclick=()=>openTags(state.page=== "papers"?"paper":"");$("#clear-tag-filter").onclick=()=>applyTagFilter("");renderTagFilter();
   $("#bulk-done").onclick=()=>bulkAction("status");$("#bulk-trash").onclick=()=>bulkAction("trash");
 }
-async function loadItems(append=false){const version=++state.listVersion;state.listController?.abort();const controller=new AbortController();state.listController=controller;const params=new URLSearchParams({limit:"50",sort:state.sort});if(state.page==="papers")params.set("kind","paper");if(state.query)params.set("q",state.query);if(state.tag)params.set("tag",state.tag);if(state.untagged)params.set("untagged","1");if(state.status)params.set("status",state.status);if(append&&state.cursor)params.set("cursor",state.cursor);try{const data=await api("/api/items?"+params,{signal:controller.signal});if(version!==state.listVersion)return false;state.items=append?state.items.concat(data.items):data.items;state.total=data.total;state.cursor=data.next_cursor;if(!append)state.selectedIds.clear();return true;}catch(error){if(error.name==="AbortError")return false;throw error;}finally{if(state.listController===controller)state.listController=null;}}
+async function loadItems(append=false,limit=50){const version=++state.listVersion;state.listController?.abort();const controller=new AbortController();state.listController=controller;const params=new URLSearchParams({limit:String(limit),sort:state.sort});if(state.page==="papers")params.set("kind","paper");if(state.query)params.set("q",state.query);if(state.tag)params.set("tag",state.tag);if(state.untagged)params.set("untagged","1");if(state.status)params.set("status",state.status);if(append&&state.cursor)params.set("cursor",state.cursor);try{const data=await api("/api/items?"+params,{signal:controller.signal});if(version!==state.listVersion)return false;state.items=append?state.items.concat(data.items):data.items;state.total=data.total;state.cursor=data.next_cursor;if(!append)state.selectedIds.clear();return true;}catch(error){if(error.name==="AbortError")return false;throw error;}finally{if(state.listController===controller)state.listController=null;}}
 function relative(value){if(!value)return "刚刚";const age=Date.now()-new Date(value);if(age<60000)return "刚刚";if(age<3600000)return Math.floor(age/60000)+" 分钟前";if(age<86400000)return Math.floor(age/3600000)+" 小时前";if(age<604800000)return Math.floor(age/86400000)+" 天前";return new Date(value).toLocaleDateString("zh-CN",{month:"short",day:"numeric"});}
 function formatBytes(value){return value<1024?value+" B":value<1048576?(value/1024).toFixed(1)+" KB":(value/1048576).toFixed(1)+" MB";}
 function plainPreview(item){return (item.summary||item.content_preview||"").replace(/[@#*_`\[\]>]/g,"").replace(/\s+/g," ").slice(0,90)||"暂无摘要或正文";}
@@ -276,7 +297,7 @@ async function openDocument(id,force=false,options={}){
     document.title=(item.title||"未命名文档")+" · Workmoire";
     renderEditor();
     renderList();
-    if(rebuild)loadCatalogue();
+    if(rebuild)loadCatalogue(options.catalogueView);
   }catch(error){
     if(documentRequest!==controller||error.name==="AbortError"||!state.authenticated)return;
     if(options.direct){
@@ -639,8 +660,55 @@ async function renderTrash(itemOffset=0,fileOffset=0){const data=await api("/api
 }
 async function renderFiles(){const data=await api("/api/files?limit=200");$("#page-content").innerHTML='<div class="standalone-page"><div class="standalone-heading"><div><h1>附件管理</h1><p>图片、PDF 和其他附件。'+data.total+' 个文件 · '+formatBytes(data.total_bytes)+'</p></div></div><section class="plain-card file-manager">'+(data.files.length?data.files.map(file=>'<div class="managed-file"><a href="/files/'+file.id+'" target="_blank" rel="noopener">'+icon(file.content_type==="application/pdf"?"book":"document")+'<span><strong>'+esc(file.name)+'</strong><small>'+formatBytes(file.size)+(file.item_title?" · "+esc(file.item_title):" · 未关联文档")+'</small></span></a><button class="quiet-button" data-file-preview="'+file.id+'">打开</button><button class="quiet-button danger" data-file-trash="'+file.id+'">移入回收站</button></div>').join(""):'<p class="empty-hint">在文档中粘贴图片或上传 PDF，附件就会出现在这里。</p>')+'</section></div>';$$("[data-file-preview]").forEach(button=>button.onclick=()=>window.open("/files/"+button.dataset.filePreview+"?inline=1","_blank","noopener"));$$("[data-file-trash]").forEach(button=>button.onclick=async()=>{if(!window.confirm("将这个附件移入回收站？正文中的引用将暂时无法预览。"))return;try{await api("/api/files/"+button.dataset.fileTrash,{method:"DELETE"});await renderFiles();}catch(error){toast(error.message,true);}});}
 function highlightSearchText(value,query){const raw=String(value??""),terms=[...new Set(String(query||"").trim().split(/\s+/).filter(Boolean))].sort((a,b)=>b.length-a.length).map(term=>term.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));if(!terms.length)return esc(raw);const matcher=new RegExp(terms.join("|"),"giu");let match,last=0,html="";while((match=matcher.exec(raw))){html+=esc(raw.slice(last,match.index))+'<mark class="search-hit">'+esc(match[0])+'</mark>';last=matcher.lastIndex;if(!match[0])matcher.lastIndex++;}return html+esc(raw.slice(last));}
-let searchTimer,searchVersion=0;$("#global-search").oninput=event=>{clearTimeout(searchTimer);const query=event.target.value;searchTimer=setTimeout(()=>searchGlobal(query),160);};
-async function searchGlobal(query){const version=++searchVersion,root=$("#search-results");state.searchController?.abort();if(!query.trim()){root.innerHTML='<p class="empty-hint">输入关键词开始搜索。</p>';return;}state.searchController=new AbortController();try{const data=await api("/api/search?limit=50&q="+encodeURIComponent(query),{signal:state.searchController.signal});if(version!==searchVersion)return;root.innerHTML=data.items.length||data.files.length?data.items.map(item=>'<button class="search-result" data-search-id="'+item.id+'">'+icon(documentIcon(item.kind))+'<span><strong>'+highlightSearchText(item.title,query)+'</strong><p>'+highlightSearchText(item.snippet||item.summary||"",query)+'</p><small>'+esc(kindNames[item.kind])+" · "+relative(item.updated_at)+'</small></span></button>').join("")+data.files.map(file=>'<a class="search-result" href="/files/'+file.id+'" target="_blank" rel="noopener">'+icon("document")+'<span><strong>'+highlightSearchText(file.name,query)+'</strong><small>附件 · '+formatBytes(file.size)+'</small></span></a>').join(""):'<p class="empty-hint">没有找到匹配的内容。</p>';root.querySelectorAll("[data-search-id]").forEach(button=>button.onclick=async()=>{if(!canLeave())return;$("#search-dialog").close();await openDocument(button.dataset.searchId,true);});}catch(error){if(error.name!=="AbortError")root.innerHTML='<p class="error">'+esc(error.message)+'</p>';}}
+let searchTimer,searchVersion=0;
+const searchResults=$("#search-results");
+$("#global-search").oninput=event=>{
+  clearTimeout(searchTimer);
+  state.searchController?.abort();
+  const version=++searchVersion,query=event.target.value.trim();
+  searchResults.innerHTML=query?'<p class="empty-hint" role="status">正在搜索…</p>':'<p class="empty-hint">输入关键词开始搜索。</p>';
+  if(query)searchTimer=setTimeout(()=>searchGlobal(query,version),160);
+};
+searchResults.addEventListener("click",event=>{
+  const link=event.target.closest("a[data-search-id]");
+  if(!link||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+  event.preventDefault();
+  if(!canLeave())return;
+  $("#search-dialog").close();
+  openDocument(link.dataset.searchId,true);
+});
+async function searchGlobal(query,version,offset=0,more=null){
+  if(version!==searchVersion)return;
+  state.searchController?.abort();
+  const controller=new AbortController();
+  state.searchController=controller;
+  if(more)more.disabled=true;
+  try{
+    const params=new URLSearchParams({limit:"50",q:query,offset:String(offset)});
+    const data=await api("/api/search?"+params,{signal:controller.signal});
+    if(version!==searchVersion||state.searchController!==controller)return;
+    const items=data.items.map(item=>'<a class="search-result" data-search-id="'+item.id+'" href="'+documentPath(item.id)+'">'+icon(documentIcon(item.kind))+'<span><strong>'+highlightSearchText(item.title,query)+'</strong><p>'+highlightSearchText(item.snippet||item.summary||"",query)+'</p><small>'+esc(kindNames[item.kind])+" · "+relative(item.updated_at)+'</small></span></a>');
+    const files=data.files.map(file=>'<a class="search-result" href="/files/'+file.id+'" target="_blank" rel="noopener">'+icon("document")+'<span><strong>'+highlightSearchText(file.name,query)+'</strong><small>附件 · '+formatBytes(file.size)+'</small></span></a>');
+    const restoreFocus=more&&document.activeElement===more,previous=more?.previousElementSibling;
+    if(more)more.remove();
+    else searchResults.replaceChildren();
+    searchResults.insertAdjacentHTML("beforeend",items.concat(files).join(""));
+    if(!offset&&!items.length&&!files.length){
+      searchResults.innerHTML='<p class="empty-hint">没有找到匹配的内容。</p>';
+    }
+    if(data.next_offset!=null){
+      const button=document.createElement("button");button.type="button";button.className="quiet-button search-more";
+      button.textContent="加载更多结果";
+      button.onclick=()=>searchGlobal(query,version,data.next_offset,button);
+      searchResults.append(button);
+    }
+    if(restoreFocus)previous?.nextElementSibling?.focus({preventScroll:true});
+  }catch(error){
+    if(error.name==="AbortError"||version!==searchVersion)return;
+    if(more){more.disabled=false;more.textContent="加载失败，点击重试";}
+    else searchResults.innerHTML='<p class="error" role="alert">'+esc(error.message)+'</p>';
+  }finally{if(state.searchController===controller)state.searchController=null;}
+}
 function openSearch(){if(!state.authenticated)return;$("#search-dialog").showModal();$("#global-search").focus();}
 function setNavigation(open){$(".sidebar").classList.toggle("is-open",open);$("#sidebar-backdrop").classList.toggle("is-hidden",!open);$("#mobile-menu").setAttribute("aria-expanded",String(open));}
 function openAbout(){hideSettings();setNavigation(false);WorkmoireAbout.open(api);}

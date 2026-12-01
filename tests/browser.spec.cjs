@@ -128,6 +128,7 @@ test('browser back and reload restore the saved document reading position and ca
  await expect(page.locator('.rich-document')).toHaveText('库中保存的新版正文');
  expect(await view.evaluate(el=>el.scrollTop)).toBe(0);
 });
+
 test('a late document response cannot replace the latest selection',async({page})=>{
  await login(page);
  let release;
@@ -366,6 +367,8 @@ test('dragging a block moves it without losing text and undo restores the origin
 test('global search highlights all terms in context and opens the exact document',async({page})=>{
  await login(page);await blank(page,'搜索上下文目标文档');await setContent(page,'这是一段可定位的检索上下文，应该出现在搜索结果中。');await save(page);const id=await page.evaluate(()=>state.current.id);await page.locator('#global-search-trigger').click();await page.locator('#global-search').fill('检索 上下文');await expect(page.locator('#search-results .search-result')).toHaveCount(1);await expect.poll(async()=>page.locator('#search-results .search-hit').count()).toBeGreaterThan(1);await expect(page.locator('#search-results .search-result p')).toContainText('检索上下文');await page.locator('#search-results .search-result').click();await expect(page.locator('#edit-title')).toHaveValue('搜索上下文目标文档');expect(await page.evaluate(()=>state.current.id)).toBe(id);
 });
+
+
 
 test('failed local draft storage is visible and cannot silently discard native edits',async({page})=>{
  await login(page);await blank(page,'浏览器测试：草稿容量');await page.locator('.rich-document').click();await page.keyboard.insertText('需要保留的正文');await page.evaluate(()=>{window.originalStorageSet=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw new DOMException('Synthetic quota','QuotaExceededError')};});await page.waitForTimeout(1000);await expect(page.locator('#save-state')).toHaveText('未保存 · 草稿写入失败');await page.locator('[data-page="papers"]').click();await expect(page.locator('.rich-document')).toContainText('需要保留的正文');await expect(page.locator('#toast')).toContainText('请先保存文档');await page.evaluate(()=>{Storage.prototype.setItem=window.originalStorageSet});await save(page);
@@ -1059,4 +1062,73 @@ test('LaTeX Preview treats plain English paragraphs as Markdown instead of math'
 
 test('LaTeX Preview falls back for OpenReview prose with Markdown tables and inline math',{tag:'@latex-preview'},async({page})=>{
  await login(page);await blank(page,'浏览器测试：OpenReview 回复兼容');await page.locator('.rich-document').click();await page.keyboard.type('/latex');await page.keyboard.press('Enter');const source='Thank you. **Controls.** DetEvent uses deterministic event lookup.\n\n|Variant|Regional planning|ORR (%)|\n|---|---|---|\n|Frozen Rule|Fixed categories|57.8|\n|SIGNAL|Regional contracts + concession|63.5|\n\nSIGNAL improves by 5.7 points ($p_{\\mathrm{Holm}}<0.01$).';await page.locator('.latex-source').fill(source);await page.locator('.latex-block-tabs button').nth(1).click();await expect(page.locator('.latex-preview[data-preview-kind="markdown"]')).toBeVisible();await expect(page.locator('.latex-preview table')).toContainText('SIGNAL');await expect(page.locator('.latex-preview .katex')).toBeVisible();await expect(page.locator('.latex-preview')).toContainText('Controls.');await save(page);
+});
+
+test('returning to a paginated catalogue restores its filter, depth and visible row',async({page})=>{
+ await login(page);
+ const ids=[];
+ for(let i=0;i<64;i++){
+  const response=await page.request.post('/api/items',{data:{kind:'note',title:'Catalogue position '+String(i).padStart(2,'0')}});
+  ids.push((await response.json()).item.id);
+ }
+ await page.locator('#list-sort').selectOption('title');
+ await page.locator('#list-search').fill('Catalogue position');
+ await expect(page.locator('#list-total')).toHaveText('64 份文档');
+ await page.locator('#load-more').click();
+ const link=page.locator('[data-open="'+ids[56]+'"]');
+ await link.scrollIntoViewIfNeeded();
+ await expect(link).toBeInViewport();
+ await link.click();
+ await expect(page).toHaveURL(new RegExp('/documents/'+ids[56]+'$'));
+ await page.goBack();
+ await expect(page).toHaveURL(/\/$/);
+ await expect(page.locator('#list-search')).toHaveValue('Catalogue position');
+ await expect(page.locator('#list-sort')).toHaveValue('title');
+ await expect(page.locator('#item-list [data-result-row]')).toHaveCount(64);
+ await expect(link).toBeInViewport();
+});
+
+test('global search loads later pages and keeps each document address usable',async({page})=>{
+ await login(page);
+ const ids=[];
+ for(let i=0;i<53;i++){
+  const response=await page.request.post('/api/items',{data:{kind:'note',title:'Paged search fixture '+i}});
+  ids.push((await response.json()).item.id);
+ }
+ await page.locator('#global-search-trigger').click();
+ await page.locator('#global-search').fill('Paged search fixture');
+ const results=page.locator('#search-results .search-result');
+ await expect(results).toHaveCount(50);
+ const firstPage=await results.evaluateAll(rows=>rows.map(row=>row.dataset.searchId));
+ await page.getByRole('button',{name:'加载更多结果'}).click();
+ await expect(results).toHaveCount(53);
+ expect(await results.evaluateAll(rows=>rows.slice(0,50).map(row=>row.dataset.searchId))).toEqual(firstPage);
+ expect(new Set(await results.evaluateAll(rows=>rows.map(row=>row.dataset.searchId))).size).toBe(53);
+ const oldest=page.locator('[data-search-id="'+ids[0]+'"]');
+ await expect(oldest).toHaveAttribute('href','/documents/'+ids[0]);
+ await oldest.click();
+ await expect(page).toHaveURL(new RegExp('/documents/'+ids[0]+'$'));
+ await expect(page.locator('#edit-title')).toHaveValue('Paged search fixture 0');
+ await page.locator('#global-search-trigger').click();
+ await expect(results).toHaveCount(53);
+});
+
+test('a late global search cannot replace results for the current query',async({page})=>{
+ await login(page);
+ let release;
+ const held=new Promise(resolve=>release=resolve);
+ const old=page.waitForRequest(request=>new URL(request.url()).searchParams.get('q')==='obsolete phrase');
+ await page.route('**/api/search?*',async route=>{
+  if(new URL(route.request().url()).searchParams.get('q')==='obsolete phrase')await held;
+  await route.continue().catch(()=>{});
+ });
+ await page.locator('#global-search-trigger').click();
+ const search=page.locator('#global-search');
+ try{
+  await search.fill('obsolete phrase');
+  await old;
+  await search.fill('Attention Is All You Need');
+  await expect(page.locator('#search-results [data-search-id="2"]')).toContainText('Attention Is All You Need');
+ }finally{release();}
+ await expect(page.locator('#search-results [data-search-id="2"]')).toContainText('Attention Is All You Need');
 });

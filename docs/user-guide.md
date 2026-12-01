@@ -31,7 +31,9 @@ Open a catalogue link in a new tab, bookmark it, or use browser Back and
 Forward. A direct link resumes after sign-in. Browser navigation follows the
 editor’s local draft confirmation. Returning to the same saved revision within
 that tab restores the last visible block and text selection. A newly saved
-revision opens at the start. Open Document information to load attachments,
+revision opens at the start. Returning to a numbered catalogue page restores
+its filters, loaded rows, and scroll position. Global search loads additional
+results on demand and keeps its results when reopened within the tab. Open Document information to load attachments,
 relationships, version history, and parent choices.
 
 For uploaded papers, open **阅读台** to read the PDF beside these same rich-text

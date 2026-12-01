@@ -2,6 +2,18 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.18.1] — 2026-12-01
+
+- 全局搜索可以继续加载文档和附件结果。文档结果支持在新标签页打开，切换关键词会丢弃旧请求。
+- 从文档返回上一页目录时，恢复筛选、排序、已加载条目和最近可见位置。
+
+见[使用说明](docs/user-guide.md)。
+
+### English
+
+- Load more documents and attachments in global search. Open document results in new tabs and discard stale results after edits to the query.
+- Restore catalogue filters, sort order, loaded rows, and the previous visible row when returning through browser history.
+
 ## [1.18.0] — 2026-12-01
 
 - SQLite 支持三元组索引时，全局搜索和目录搜索先用索引定位候选文档，再按现有规则匹配和排序。编辑、回收和恢复会同步更新索引。
