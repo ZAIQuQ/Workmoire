@@ -2,6 +2,18 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.18.2] — 2026-12-01
+
+- 登录和目录独立于编辑器启动。首次打开文档时并行获取正文与编辑器，后续切换文档复用已加载的编辑器。
+- 论文预览、导入正文和版本说明按需加载编辑器。
+
+见[使用说明](docs/user-guide.md)。
+
+### English
+
+- Load sign-in and the catalogue independently of the editor. Fetch the document and editor in parallel and reuse the editor for subsequent documents.
+- Load the rich-text bundle on demand for paper previews, imports and release notes.
+
 ## [1.18.1] — 2026-12-01
 
 - 全局搜索可以继续加载文档和附件结果。文档结果支持在新标签页打开，切换关键词会丢弃旧请求。

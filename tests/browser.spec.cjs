@@ -25,6 +25,29 @@ async function reopen(page,id){
  await expect(page.locator('.rich-document')).toBeVisible();
 }
 
+test('sign-in and the catalogue load before the editor bundle, which loads once on document open',async({page})=>{
+ const editorRequests=[];
+ let release;
+ const held=new Promise(resolve=>release=resolve);
+ await page.route('**/static/vendor/editor.js?*',async route=>{
+  editorRequests.push(route.request().url());
+  await held;
+  await route.continue();
+ });
+ try{
+  await login(page);
+  await expect(page.locator('[data-open="1"]')).toBeVisible();
+  expect(editorRequests).toHaveLength(0);
+  await page.locator('[data-open="1"]').click();
+  await expect.poll(()=>editorRequests.length).toBe(1);
+  await expect(page.locator('.rich-document')).toHaveCount(0);
+ }finally{release();}
+ await expect(page.locator('.rich-document')).toBeVisible();
+ await page.locator('[data-open="2"]').click();
+ await expect(page.locator('#edit-title')).toHaveValue('Attention Is All You Need');
+ expect(editorRequests).toHaveLength(1);
+});
+
 test('document URLs survive login, reload, browser history and a missing document',async({page})=>{
  await page.goto('/documents/1');
  await expect(page.locator('#auth-username')).toBeVisible();
