@@ -229,7 +229,11 @@ class PaperNetworkTests(unittest.TestCase):
                 self.assertTrue(pids.exists())
                 for pid in json.loads(pids.read_text()):
                     status=Path('/proc')/str(pid)/'stat'
-                    self.assertTrue(not status.exists() or status.read_text().split()[2]=='Z','Timed-out assistant process remains running')
+                    try:
+                        process_state = status.read_text().rsplit(")", 1)[1].split()[0]
+                    except (FileNotFoundError, ProcessLookupError):
+                        process_state = None
+                    self.assertIn(process_state, (None, "Z"), "Timed-out assistant process remains running")
                 self.assertTrue(app.ASSISTANT_SLOT.acquire(blocking=False))
                 app.ASSISTANT_SLOT.release()
             finally:
