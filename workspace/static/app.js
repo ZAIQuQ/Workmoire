@@ -4,7 +4,7 @@ const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;
 const pageNames={documents:"全部文档",papers:"论文资料",relations:"文档关系",trash:"回收站",files:"附件管理"};
 const pagePaths={documents:"/",papers:"/papers",relations:"/relations",files:"/attachments",trash:"/trash"};
 const documentPath=id=>"/documents/"+id;
-let documentRequest=null,detailsRequest=null,activeEntry=null,restoringHistory=false;
+let documentRequest=null,detailsRequest=null,revisionRequest=null,activeEntry=null,restoringHistory=false;
 function readLocation(){
   const id=/^\/documents\/([1-9][0-9]{0,18})$/.exec(location.pathname)?.[1];
   const saved=history.state?.workmoire;
@@ -111,7 +111,7 @@ function clearDraft(item){try{localStorage.removeItem(draftKey(item));state.draf
 function writeDraft(){clearTimeout(state.draftTimer);if(!state.current||!state.editor)return;if(state.editor.isComposing()){state.draftTimer=setTimeout(writeDraft,500);return;}try{if(!dirty()&&!state.pendingFiles.length&&!state.pendingLinks.length){if(!state.current.id&&readDraft(state.current)?.creation_key&&readDraft(state.current).creation_key!==state.current.creation_key)return;clearDraft(state.current);return;}const draft=collect();localStorage.setItem(draftKey(draft),JSON.stringify({...draft,base_updated_at:state.current.updated_at||"",saved_at:new Date().toISOString(),pending_files:state.pendingFiles,pending_links:state.pendingLinks}));state.draftError=false;state.draftSavedVersion=state.changes;state.draftSavedFor=state.current;}catch{state.draftError=true;}updateSaveState();}
 function changed(){state.changes++;autosave.changed();updateCatalogTitle();clearTimeout(state.draftTimer);state.draftTimer=setTimeout(writeDraft,800);updateSaveState();clearTimeout(state.outlineTimer);state.outlineTimer=setTimeout(updateWordCount,350);}
 function canLeave(){if(state.editor?.isComposing()){toast("请先完成当前输入");return false;}writeDraft();if(state.saving){toast("正在保存，请稍候");return false;}if(dirty()&&state.draftError){toast("本机草稿写入失败，请先保存文档再切换页面",true);return false;}return !dirty()||window.confirm("还有未保存的修改，已保留在本机草稿。确定离开吗？");}
-function destroyEditor(){detailsRequest?.abort();detailsRequest=null;autosave.documentChanged();state.saveControls?.destroy();state.saveControls=null;cancelAnimationFrame(state.focusLayoutFrame);state.focusLayoutFrame=0;const trigger=$("#bug-report-trigger");if(trigger?.closest(".editor-footer"))$("#app-view").append(trigger);clearTimeout(state.draftTimer);clearTimeout(state.outlineTimer);state.reader?.destroy();state.reader=null;state.toolbar?.destroy();state.toolbar=null;state.outline?.destroy();state.outline=null;state.editor?.destroy();state.editor=null;state.draftError=false;}
+function destroyEditor(){detailsRequest?.abort();detailsRequest=null;revisionRequest?.abort();revisionRequest=null;autosave.documentChanged();state.saveControls?.destroy();state.saveControls=null;cancelAnimationFrame(state.focusLayoutFrame);state.focusLayoutFrame=0;const trigger=$("#bug-report-trigger");if(trigger?.closest(".editor-footer"))$("#app-view").append(trigger);clearTimeout(state.draftTimer);clearTimeout(state.outlineTimer);state.reader?.destroy();state.reader=null;state.toolbar?.destroy();state.toolbar=null;state.outline?.destroy();state.outline=null;state.editor?.destroy();state.editor=null;state.draftError=false;}
 function resetCurrent(){abortDocumentRequest();if(state.relationTimer){clearTimeout(state.relationTimer);state.relationTimer=0;}state.relationController?.abort();state.relationController=null;state.relationVersion++;state.listController?.abort();state.listController=null;state.listVersion++;destroyEditor();state.current=null;state.baseline=null;state.pendingFiles=[];state.pendingLinks=[];state.focus=false;state.focusTools=false;document.body.classList.remove("focus-mode","has-document");}
 function setPage(page,options={}){
   resetCurrent();
@@ -233,6 +233,9 @@ function renderSelection(){const count=state.selectedIds.size;$("#bulk-actions")
 async function bulkAction(action){if(!canLeave())return;const ids=[...state.selectedIds];if(!ids.length)return;if(action==="trash"&&!window.confirm("将选中的 "+ids.length+" 份文档移入回收站？"))return;try{await post("/api/items/bulk",{ids,action,status:"done"});if(state.current&&ids.includes(state.current.id)){if(action==="trash"){resetCurrent();recordLocation(pagePaths[state.page],"replace");document.title="Workmoire";}else{const data=await api("/api/items/"+state.current.id);state.current=data.item;state.baseline=snapshot(data.item);}renderEditor();}if(await loadItems())renderList();refreshSidebar();toast(action==="trash"?"已移入回收站":"已标记完成");}catch(error){toast(error.message,true);}}
 async function openDocument(id,force=false,options={}){
   if(!force&&String(id)===String(state.current?.id)){
+    rememberCatalogue();
+    recordLocation(documentPath(id));
+    document.title=($("#edit-title")?.value||state.current.title||"未命名文档")+" · Workmoire";
     document.body.classList.add("has-document");
     dockBugReport();
     return;
@@ -286,6 +289,15 @@ async function openDocument(id,force=false,options={}){
     }else toast(error.message,true);
   }finally{if(documentRequest===controller)documentRequest=null;}
 }
+function showCatalogue(){
+  writeDraft();
+  rememberCatalogue();
+  recordLocation(pagePaths[state.page]);
+  document.title="Workmoire";
+  document.body.classList.remove("has-document");
+  dockBugReport();
+  renderList();
+}
 function openTemplates(){if(!state.authenticated)return;setNavigation(false);$("#template-grid").innerHTML=templates.map(t=>'<button class="template-card" data-template="'+t.key+'"><span class="template-symbol">'+icon(t.symbol)+'</span><strong>'+t.name+'</strong><span>'+t.caption+'</span></button>').join("");$("#template-dialog").showModal();$$("[data-template]").forEach(button=>button.onclick=()=>{if(button.dataset.template==="paper"){$("#template-dialog").close();openPaper();}else newDocument(button.dataset.template);});}
 async function newDocument(templateKey="blank",overrides={},leaveConfirmed=false){if(!leaveConfirmed&&!canLeave())return;const template=templates.find(t=>t.key===templateKey)||templates[0];const page=template.kind==="paper"?"papers":"documents";$("#template-dialog").close();if(!["documents","papers"].includes(state.page)||state.page!==page)await goPage(page,true);else writeDraft();abortDocumentRequest();recordLocation(pagePaths[page]);document.title="新文档 · Workmoire";destroyEditor();state.current={id:null,kind:template.kind,title:template.title,content:template.content,tags:template.tags,summary:"",status:"inbox",priority:2,pinned:false,parent_id:null,due_date:"",entry_date:"",updated_at:"",...overrides,creation_key:newCreationKey()};if(state.current.kind!=="paper")state.current.kind="note";state.current.tags=WorkmoireTags.labels(state.current.tags,state.current.kind).join(",");state.baseline=snapshot({...state.current,title:"",content:"",tags:""});state.pendingFiles=[];state.pendingLinks=[];state.changes=0;state.mode="write";renderList();renderEditor(true);changed();}
 function editorTools(){
@@ -321,7 +333,7 @@ function renderEditor(focus=false){
   $("#assistant-content").onclick=openAssistant;$("#assistant-content").disabled=!state.assistant?.available;$("#assistant-content").title=state.assistant?.available?"让 Codex 整理这份文档":"当前未配置可用的 Codex";
   $("#export-markdown").onclick=exportMarkdown;
   $("#delete-document").onclick=deleteDocument;$("#duplicate-document").onclick=()=>{const item=collect();newDocument(item.kind==="paper"?"paper":"blank",{...snapshot(item),id:null,title:(item.title||"未命名文档")+" · 副本",parent_id:null,pinned:false});};
-  $("#document-link-button").onclick=openLinkPicker;$("#add-relation").onclick=openLinkPicker;$("#add-attachment").onclick=()=>chooseAsset("any");$("#back-to-list").onclick=()=>{if(!state.current?.id){writeDraft();document.body.classList.remove("has-document");dockBugReport();renderList();return;}goPage(state.page,false,catalogueFilters());};
+  $("#document-link-button").onclick=openLinkPicker;$("#add-relation").onclick=openLinkPicker;$("#add-attachment").onclick=()=>chooseAsset("any");$("#back-to-list").onclick=showCatalogue;
   root.querySelectorAll("[data-command]").forEach(button=>button.onclick=()=>{root.querySelectorAll(".insert-menu").forEach(menu=>menu.open=false);editorCommand(button.dataset.command);});
   root.querySelectorAll(".insert-menu").forEach(menu=>menu.ontoggle=()=>{if(menu.open)root.querySelectorAll(".insert-menu[open]").forEach(other=>{if(other!==menu)other.open=false;});positionInsertMenu(menu);});
   root.querySelectorAll("[data-command]").forEach(button=>button.addEventListener("mousedown",event=>event.preventDefault()));
@@ -373,7 +385,7 @@ function syncFocusLayout(){
 }
 function setFocusMode(value){if(value&&(!state.current||!state.editor))return;const anchor=focusScrollAnchor();state.focus=Boolean(value);if(state.focus){state.focusTools=false;const notice=$("#toast");if(notice.textContent==="已保存"&&!notice.classList.contains("is-error")){clearTimeout(notice.timer);notice.classList.add("is-hidden");}}document.body.classList.toggle('focus-mode',state.focus);state.outline?.resize?.();syncFocusLayout();syncEditorTools();updateSaveState();updateWordCount();restoreFocusAnchor(anchor);}
 
-function toggleInspector(){state.inspector=!state.inspector;$("#doc-inspector").classList.toggle("is-hidden",!state.inspector);$("#inspector-toggle").setAttribute("aria-expanded",String(state.inspector));fitTitle();state.editor.measure();if(state.inspector)loadDocumentDetails();else detailsRequest?.abort();}
+function toggleInspector(){state.inspector=!state.inspector;$("#doc-inspector").classList.toggle("is-hidden",!state.inspector);$("#inspector-toggle").setAttribute("aria-expanded",String(state.inspector));fitTitle();state.editor.measure();if(state.inspector)loadDocumentDetails();else{detailsRequest?.abort();revisionRequest?.abort();}}
 function setMode(mode){const anchor=state.focus?focusScrollAnchor():null;state.mode=mode==="read"?"read":"write";localStorage.setItem("workmoire:editor-mode",state.mode);$("#rich-editor").dataset.mode=state.mode;$("#edit-title").readOnly=state.mode==="read";$("#editor")?.querySelectorAll(".view-modes [data-mode]").forEach(button=>{const active=button.dataset.mode===state.mode;button.classList.toggle("is-active",active);button.setAttribute("aria-pressed",String(active));});state.editor?.setEditable(state.mode==="write");syncFocusLayout();syncEditorTools();if(anchor)restoreFocusAnchor(anchor);}
 function updateSaveState(){
  syncWarning?.sync();const badge=$("#save-state");if(!badge||!state.current||!state.editor)return;
@@ -428,8 +440,10 @@ async function performSaveDocument({automatic=false}={}){
     for(const id of pendingLinks){try{await post("/api/items/"+current.id+"/links",{target_id:id});state.pendingLinks=state.pendingLinks.filter(x=>x!==id);}catch{failures.push("文档关联");}}
     try{if(!wasNew||JSON.parse(localStorage.getItem(oldDraftKey)||'null')?.creation_key===requestedCreationKey)localStorage.removeItem(oldDraftKey);}catch{}clearDraft(current);if(state.changes!==version||result.replayed&&dirty())writeDraft();
     $("#draft-notice").classList.add("is-hidden");$("#conflict-notice").classList.add("is-hidden");
-    try{if(await loadItems())renderList();refreshSidebar();if(state.inspector)loadDocumentDetails();}catch{if(!automatic)toast("文档已保存，列表暂未刷新");}
+    renderList();
     if(wasNew)$("#document-history").innerHTML='<span class="quiet">下次保存时保留旧版本。</span>';
+    if(state.inspector)loadDocumentDetails();
+    loadCatalogue();
     outcome=failures.length?{status:"error",retryable:true}:{status:"saved"};if(!automatic)toast(failures.length?"正文已保存，部分关联失败；请再保存重试。":"已保存");
   }catch(error){
     outcome=syncFailure(error);if(!current.id&&error.status===409&&error.body?.item&&error.body.creation_revision){current.id=error.body.item.id;current.updated_at=error.body.creation_revision;try{if(JSON.parse(localStorage.getItem(oldDraftKey)||'null')?.creation_key===requestedCreationKey)localStorage.removeItem(oldDraftKey);}catch{}delete current.creation_key;delete current.creation_attempted;}writeDraft();if(error.status===409&&error.body?.item){const notice=$("#conflict-notice");notice.classList.remove("is-hidden");notice.innerHTML='<span>其他窗口已更新。当前修改已保留为本机草稿，请打开最新版本后合并。</span><button id="load-current-version">打开最新版本</button>';$("#load-current-version").onclick=()=>openDocument(current.id,true);}if(!automatic)toast(error.name==='TimeoutError'?'保存超时，请检查网络后重试。':error.message,true);
@@ -469,8 +483,26 @@ function nativeFormatNotes(before,after){
  if(JSON.stringify(left.codeFolds)!==JSON.stringify(right.codeFolds))notes.push('代码块折叠状态发生变化');
  return notes;
 }
-function openRevisionPreview(item,revisions,index){
- const revision=revisions[index],after=index===0?snapshot(state.current):revisions[index-1],formatNotes=nativeFormatNotes(revision.rich_content,after.rich_content),formatChanged=Boolean(nativeFormatFingerprint(revision.rich_content)&&nativeFormatFingerprint(after.rich_content)&&nativeFormatFingerprint(revision.rich_content)!==nativeFormatFingerprint(after.rich_content)),dialog=document.createElement('dialog');dialog.className='dialog revision-preview-dialog';const card=document.createElement('div');card.className='dialog-card';
+async function loadRevisionPreview(item,revisions,index){
+  revisionRequest?.abort();
+  const controller=new AbortController();
+  revisionRequest=controller;
+  const base="/api/items/"+item.id+"/revisions/";
+  const fetchRevision=id=>api(base+id,{signal:controller.signal}).then(({revision})=>revision);
+  const baseline=snapshot(state.baseline);
+  const targets=[fetchRevision(revisions[index].id)];
+  if(index>0)targets.push(fetchRevision(revisions[index-1].id));
+  try{
+    const [revision,after]=await Promise.all(targets);
+    if(revisionRequest===controller&&state.current===item&&state.inspector){
+      openRevisionPreview(item,revision,after||baseline,index);
+    }
+  }catch(error){
+    if(error.name!=="AbortError"&&revisionRequest===controller&&state.current===item)toast(error.message,true);
+  }finally{if(revisionRequest===controller)revisionRequest=null;}
+}
+function openRevisionPreview(item,revision,after,index){
+ const formatNotes=nativeFormatNotes(revision.rich_content,after.rich_content),beforeFormat=nativeFormatFingerprint(revision.rich_content),afterFormat=nativeFormatFingerprint(after.rich_content),formatChanged=Boolean(beforeFormat&&afterFormat&&beforeFormat!==afterFormat),dialog=document.createElement('dialog');dialog.className='dialog revision-preview-dialog';const card=document.createElement('div');card.className='dialog-card';
  const rows=lineDiff(revision.content,after.content).map(row=>'<div class="revision-diff-line revision-diff-'+row.type+'"><span>'+({added:'+',removed:'−',same:' '}[row.type])+'</span><code>'+esc(row.text||' ')+'</code></div>').join('');
  card.innerHTML='<div class="dialog-head"><div><h2>版本改动</h2><p class="dialog-note">'+esc(new Date(revision.created_at).toLocaleString('zh-CN'))+' · '+(index===0?'改动后为当前版本':'改动后为下一条历史版本')+'</p></div><button type="button" class="icon-button revision-close" aria-label="关闭版本预览">'+icon('close')+'</button></div><div class="revision-preview-meta"><strong>'+esc(revision.title||'未命名文档')+'</strong><span>正文改动</span></div><div class="revision-diff" aria-label="正文改动">'+rows+'</div>'+(formatChanged?'<p class="revision-format-note">'+esc(formatNotes.length?formatNotes.join('；'):'富文本格式或内容块属性发生变化')+'，已纳入此版本。</p>':'')+'<div class="dialog-actions"><button type="button" class="button secondary revision-close">关闭</button><button type="button" class="button primary" id="revision-restore">恢复这个版本</button></div>';
   dialog.append(card);document.body.append(dialog);const close=()=>dialog.close();card.querySelectorAll('.revision-close').forEach(button=>button.onclick=close);card.querySelector('#revision-restore').onclick=async()=>{if(!canLeave()||!window.confirm('恢复此版本？当前已保存内容会保留到历史中。'))return;try{const result=await post('/api/items/'+item.id+'/revisions/'+revision.id+'/restore',{});clearDraft(item);state.current=result.item;state.baseline=snapshot(result.item);dialog.close();renderEditor();if(await loadItems())renderList();toast('已恢复历史版本');}catch(error){toast(error.message,true);}};dialog.addEventListener('close',()=>dialog.remove());dialog.addEventListener('click',event=>{if(event.target===dialog)close();});dialog.showModal();
@@ -487,7 +519,7 @@ async function loadDocumentDetails(){
     const jobs=[
       request("/api/files?item_id="+item.id).then(data=>{if(!current()||assets!==$("#document-assets"))return;assets.innerHTML=data.files.length?data.files.map(file=>'<div class="asset-row"><a href="/files/'+file.id+'" target="_blank" rel="noopener">'+icon(file.content_type==="application/pdf"?"book":"document")+'<span>'+esc(file.name)+'</span></a><button data-insert-asset="'+file.id+'" title="插入正文">＋</button><button data-trash-asset="'+file.id+'" title="移入回收站">×</button></div>').join(""):'<span class="quiet">点击“＋”上传附件，或将图片粘贴到编辑器。</span>';assets.querySelectorAll("[data-insert-asset]").forEach(button=>button.onclick=()=>{const file=data.files.find(f=>f.id===button.dataset.insertAsset);insertAsset(file,file.content_type);});assets.querySelectorAll("[data-trash-asset]").forEach(button=>button.onclick=async()=>{if(!window.confirm("将附件移入回收站？正文中的引用将暂时无法预览。"))return;try{await api("/api/files/"+button.dataset.trashAsset,{method:"DELETE"});loadDocumentDetails();toast("附件已移入回收站");}catch(error){toast(error.message,true);}});}),
       request("/api/items/"+item.id+"/links").then(data=>{if(!current()||relations!==$("#document-relations"))return;relations.innerHTML=data.items.length?data.items.map(link=>'<div class="relation-chip"><button data-open-relation="'+link.id+'">'+icon("document")+esc(link.title)+'</button><button data-unlink="'+link.id+'" title="解除关联">×</button></div>').join(""):'<span class="quiet">点击“＋”插入文档链接，保存后建立关联。</span>';relations.querySelectorAll("[data-open-relation]").forEach(button=>button.onclick=()=>openDocument(button.dataset.openRelation));relations.querySelectorAll("[data-unlink]").forEach(button=>button.onclick=async()=>{try{await api("/api/items/"+item.id+"/links/"+button.dataset.unlink,{method:"DELETE"});loadDocumentDetails();}catch(error){toast(error.message,true);}});}),
-      request("/api/items/"+item.id+"/revisions").then(data=>{if(!current()||history!==$("#document-history"))return;history.innerHTML=data.revisions.length?data.revisions.map((rev,index)=>'<button class="revision-row" data-revision-index="'+index+'"><span>'+esc(new Date(rev.created_at).toLocaleString("zh-CN"))+'</span><small>'+esc(rev.title)+'</small><em>查看改动</em></button>').join(""):'<span class="quiet">保存改动后自动保留历史版本。</span>';history.querySelectorAll("[data-revision-index]").forEach(button=>button.onclick=()=>openRevisionPreview(item,data.revisions,Number(button.dataset.revisionIndex)));})
+      request("/api/items/"+item.id+"/revisions?view=summary").then(data=>{if(!current()||history!==$("#document-history"))return;history.innerHTML=data.revisions.length?data.revisions.map((rev,index)=>'<button class="revision-row" data-revision-index="'+index+'"><span>'+esc(new Date(rev.created_at).toLocaleString("zh-CN"))+'</span><small>'+esc(rev.title)+'</small><em>查看改动</em></button>').join(""):'<span class="quiet">保存改动后自动保留历史版本。</span>';history.querySelectorAll("[data-revision-index]").forEach(button=>button.onclick=()=>loadRevisionPreview(item,data.revisions,Number(button.dataset.revisionIndex)));})
     ];
     const outcomes=await Promise.allSettled(jobs);outcomes.forEach((outcome,index)=>{if(outcome.status==="rejected"&&current())[assets,relations,history][index].innerHTML='<span class="quiet">暂时无法加载，请重新打开文档。</span>';});
   }
@@ -536,7 +568,7 @@ function refreshSidebar(){renderTagFilter();}
 function renderTagFilter(){const button=$("#tag-filter");if(!button)return;button.querySelector("span").textContent=state.tag|| (state.untagged?"无标签":"标签");button.classList.toggle("is-active",Boolean(state.tag||state.untagged));button.classList.toggle("bookmark-tag",Boolean(state.tag));if(state.tag)button.dataset.tagColor=WorkmoireTags.color(state.tag);else delete button.dataset.tagColor;$("#clear-tag-filter").classList.toggle("is-hidden",!state.tag&&!state.untagged);}
 async function applyTagFilter(tag,untagged=false){
   if(!["documents","papers"].includes(state.page)){if(!await goPage("documents"))return;}
-  if(innerWidth<=760&&state.current?.id){await goPage(state.page,false,{...catalogueFilters(),tag,untagged});return;}state.tag=tag;state.untagged=untagged;renderTagFilter();setNavigation(false);if(innerWidth<=760){document.body.classList.remove("has-document");dockBugReport();}
+  state.tag=tag;state.untagged=untagged;renderTagFilter();setNavigation(false);if(innerWidth<=760)showCatalogue();
   try{if(await loadItems())renderList();}catch(error){toast(error.message,true);}
 }
 function openTags(kind=""){

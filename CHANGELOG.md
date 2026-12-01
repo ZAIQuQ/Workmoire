@@ -5,6 +5,7 @@
 ## [1.17.0] — 2026-12-01
 
 - 每篇保存的文档都有独立地址。链接支持新标签页、刷新、登录后恢复和浏览器前进后退。
+- 已保存的正文可以立即离开，目录在后台刷新。历史列表先加载标题和时间，打开某个版本时再请求对应正文。
 - 从目录之外打开文章时，正文先显示。文档信息打开后再请求附件、关联、历史版本和上级选项。快速切换只响应最后一次选择。
 
 见[使用说明](docs/user-guide.md)。
@@ -12,6 +13,7 @@
 ### English
 
 - Give saved documents stable workspace URLs with sign-in recovery, reload and browser history.
+- Refresh the catalogue in the background after saving. Fetch revision bodies only when opening a comparison.
 - Render the document before its catalogue and defer inspector requests until needed. Keep the most recent selection during rapid switches.
 
 ## [1.16.6] — 2026-11-24

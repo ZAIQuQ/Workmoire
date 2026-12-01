@@ -18,7 +18,12 @@ async function content(page){return page.evaluate(()=>state.editor.getValue());}
 async function native(page){return page.evaluate(()=>state.editor.getNative());}
 async function save(page){await page.locator('#save-content').click();await expect(page.locator('#save-state')).toHaveText('已保存');}
 async function insert(page,command){await page.locator('.editor-toolbar .block-insert-menu > summary').click();await page.locator('.editor-toolbar .insert-options [data-command="'+command+'"]').click();}
-async function reopen(page,id){await page.reload();await page.locator('[data-open="'+id+'"]').click();await expect(page.locator('.rich-document')).toBeVisible();}
+async function reopen(page,id){
+ const path='/documents/'+id;
+ if(new URL(page.url()).pathname===path)await page.reload();
+ else await page.goto(path);
+ await expect(page.locator('.rich-document')).toBeVisible();
+}
 
 test('document URLs survive login, reload, browser history and a missing document',async({page})=>{
  await page.goto('/documents/1');
@@ -69,6 +74,26 @@ test('opening from the relationship graph displays the body before the catalogue
  }finally{release();}
 });
 
+test('saving releases the editor while the catalogue refresh is still pending',async({page})=>{
+ await login(page);
+ await page.locator('[data-open="1"]').click();
+ await expect(page.locator('.rich-document')).toBeVisible();
+ await setContent(page,'保存后可以立即导航');
+ let release,started;
+ const held=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ await page.route('**/api/items?*',async route=>{
+  started();
+  await held;
+  await route.continue().catch(()=>{});
+ });
+ try{
+  await page.locator('#save-content').click();
+  await requested;
+  await expect(page.locator('#save-state')).toHaveText('已保存');
+  await page.locator('[data-open="3"]').click();
+  await expect(page.locator('#edit-title')).toHaveValue('本周研究待办');
+ }finally{release();}
+});
 test('a late document response cannot replace the latest selection',async({page})=>{
  await login(page);
  let release;
@@ -975,7 +1000,11 @@ test('shared outline follows read-only code reflow before highlighting headings'
 });
 
 test('history panel shows line changes and restores a selected saved version',{tag:'@history-ui'},async({page})=>{
- await login(page);await blank(page,'浏览器测试：历史改动面板');await setContent(page,'## 第一版\n\n旧正文');await page.locator('#save-content').click();await expect(page.locator('#save-state')).toHaveText('已保存');await setContent(page,'## 第二版\n\n新正文');await page.locator('#save-content').click();await expect(page.locator('#save-state')).toHaveText('已保存');await page.locator('#inspector-toggle').click();await page.locator('.inspector-details').filter({hasText:'历史版本'}).locator('summary').click();const rows=page.locator('.revision-row');await expect(rows).toHaveCount(1);await rows.first().click();const dialog=page.locator('.revision-preview-dialog');await expect(dialog).toBeVisible();await expect(dialog.locator('.revision-diff-removed').filter({hasText:'第一版'})).toBeVisible();await expect(dialog.locator('.revision-diff-added').filter({hasText:'第二版'})).toBeVisible();page.once('dialog',dialog=>dialog.accept());await dialog.locator('#revision-restore').click();await expect(page.locator('.revision-preview-dialog')).toBeHidden();
+ await login(page);await blank(page,'浏览器测试：历史改动面板');await setContent(page,'## 第一版\n\n旧正文');await page.locator('#save-content').click();await expect(page.locator('#save-state')).toHaveText('已保存');await setContent(page,'## 第二版\n\n新正文');await page.locator('#save-content').click();await expect(page.locator('#save-state')).toHaveText('已保存');const requests=[];
+ page.on('request',request=>{const url=new URL(request.url());if(url.pathname.includes('/revisions'))requests.push(url.pathname+url.search);});
+ await page.locator('#inspector-toggle').click();await page.locator('.inspector-details').filter({hasText:'历史版本'}).locator('summary').click();const rows=page.locator('.revision-row');await expect(rows).toHaveCount(1);
+ expect(requests).toHaveLength(1);expect(requests[0]).toMatch(/\/revisions\?view=summary$/);
+ await rows.first().click();await expect.poll(()=>requests.length).toBe(2);expect(requests[1]).toMatch(/\/revisions\/\d+$/);const dialog=page.locator('.revision-preview-dialog');await expect(dialog).toBeVisible();await expect(dialog.locator('.revision-diff-removed').filter({hasText:'第一版'})).toBeVisible();await expect(dialog.locator('.revision-diff-added').filter({hasText:'第二版'})).toBeVisible();page.once('dialog',dialog=>dialog.accept());await dialog.locator('#revision-restore').click();await expect(page.locator('.revision-preview-dialog')).toBeHidden();
 });
 
 test('history preview reports rich-format-only changes',{tag:'@history-ui'},async({page})=>{

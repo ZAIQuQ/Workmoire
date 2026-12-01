@@ -33,6 +33,24 @@ class DocumentHttpTests(unittest.TestCase):
         self.assertEqual(json.loads(self.request(f'/api/items/{item_id}')[1])['item']['content'], 'Private route fixture')
         self.assertEqual(self.request('/api/items/9999999999999999999')[0], 404)
 
+    def test_history_summary_and_detail_preserve_revision_scope(self):
+        data = {'kind': 'note', 'title': 'Revision fixture', 'content': 'Old body'}
+        first = json.loads(self.request('/api/items', 'POST', data)[1])['item']
+        second = json.loads(self.request('/api/items', 'POST', data)[1])['item']
+        item_url = f"/api/items/{first['id']}"
+        self.assertEqual(self.request(item_url, 'PUT', {**data, 'content': 'New body', 'base_updated_at': first['updated_at']})[0], 200)
+        summaries = json.loads(self.request(item_url + '/revisions?view=summary')[1])['revisions']
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(set(summaries[0]), {'id', 'title', 'created_at'})
+        revision_id = summaries[0]['id']
+        url = f'{item_url}/revisions/{revision_id}'
+        self.assertEqual(self.request(url, anonymous=True)[0], 401)
+        self.assertEqual(self.request(f"/api/items/{second['id']}/revisions/{revision_id}")[0], 404)
+        self.assertEqual(json.loads(self.request(url)[1])['revision']['content'], 'Old body')
+        self.assertEqual(json.loads(self.request(item_url + '/revisions')[1])['revisions'][0]['content'], 'Old body')
+        self.assertEqual(self.request(item_url, 'DELETE')[0], 200)
+        self.assertEqual(self.request(url)[0], 404)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)

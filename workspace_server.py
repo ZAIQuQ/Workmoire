@@ -1957,6 +1957,24 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             next_offset = offset + limit if offset + limit < max(item_total, file_total) else None
             self.json_response({"items": items, "files": files, "item_total": item_total, "file_total": file_total, "offset": offset, "next_offset": next_offset})
             return
+        revision_match = re.fullmatch(r"/api/items/([1-9][0-9]{0,18})/revisions/([1-9][0-9]{0,18})", path)
+        if revision_match:
+            if not self.require_user():
+                return
+            item_id, revision_id = map(int, revision_match.groups())
+            if max(item_id, revision_id) > 2**63 - 1:
+                self.error("历史版本不存在", 404)
+                return
+            with closing(open_db()) as con:
+                revision = con.execute(
+                    "SELECT r.* FROM item_revisions r JOIN items i ON i.id=r.item_id "
+                    "WHERE i.deleted_at='' AND r.item_id=? AND r.id=?", (item_id, revision_id)
+                ).fetchone()
+            if revision is None:
+                self.error("历史版本不存在", 404)
+            else:
+                self.json_response({"revision": dict(revision)})
+            return
         if path.startswith("/api/items/") and path.endswith("/revisions"):
             if not self.require_user():
                 return
@@ -1975,9 +1993,11 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 con.close()
                 self.error("内容不存在", 404)
                 return
+            columns = "id,title,created_at" if parse_qs(parsed.query).get("view") == ["summary"] else (
+                "id,item_id,kind,title,summary,content,rich_content,tags,status,priority,due_date,entry_date,parent_id,pinned,created_at"
+            )
             revisions = [dict(row) for row in con.execute(
-                "SELECT id,item_id,kind,title,summary,content,rich_content,tags,status,priority,due_date,entry_date,parent_id,pinned,created_at "
-                "FROM item_revisions WHERE item_id=? ORDER BY id DESC LIMIT 100",
+                f"SELECT {columns} FROM item_revisions WHERE item_id=? ORDER BY id DESC LIMIT 100",
                 (item_id,),
             )]
             con.close()
