@@ -307,6 +307,24 @@ Use the example service in `deploy/systemd/` for systemd. Keep its environment
 file private, back up data before deploying, copy only source/static assets, and
 verify `/healthz` and `/api/session` after a restart.
 
+### Docker Compose
+
+In the checkout, copy `.env.example` to `.env` and set distinct random values
+for `WORKSPACE_SESSION_SECRET` and `WORKSPACE_SETUP_TOKEN`. Generate each value
+with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`.
+Compose publishes the workspace on port 5200. To keep it local to the host,
+change the port mapping in `docker-compose.yml` to `127.0.0.1:5200:5200`.
+Use HTTPS when serving the workspace remotely.
+
+```sh
+docker compose up -d --build
+```
+
+Open the workspace on port 5200 and enter the setup token when creating the
+first account. The database and uploads are stored in the `workspace-data`
+named volume. The default container configuration starts just the workspace.
+For read-only publication links, see [sharing setup](document-sharing.md).
+
 ## Development and checks
 
 The source checkout is separate from the live application's data. Install the

@@ -1,13 +1,18 @@
 # README structure
 
-References reviewed on 2026-10-29:
+The README is the entry point for someone who has just found Workmoire. Start
+with the use case, show it in the running app, then give one set of commands
+that works from a fresh clone. Link to the user guide for detailed workflows,
+the deployment documentation for running a server, and the changelog for
+release-specific changes.
 
-- [Memos](https://github.com/usememos/memos): direct product description, an actual interface screenshot, short feature groups, and a usable quick start.
-- [SiYuan](https://github.com/siyuan-note/siyuan): separate language files linked near the top.
-- [Outline](https://github.com/outline/outline): clear separation between the project introduction, installation, and contribution details.
+Both languages use the same section order, screenshot, and startup commands.
+Capture screenshots in an isolated workspace with synthetic documents and
+accounts. Keep personal documents, server addresses, and sessions out of images.
 
-Workmoire uses one current screenshot with synthetic data, Chinese and English
-entry points, a concise feature list, and separate guides for implementation and
-operations. It does not copy third-party prose or screenshots. Both README files
-must describe the same features and setup. No personal documents, deployment
-addresses, or authenticated browser state may appear in the screenshot.
+The December 2026 rewrite drew on the direct introduction and quick start in
+[Memos](https://github.com/usememos/memos), the product screenshot and hosting
+guide entry in [Outline](https://github.com/outline/outline), language navigation
+in [SiYuan](https://github.com/siyuan-note/siyuan) and
+[Immich](https://github.com/immich-app/immich), and the concise project overview
+and help links in [Zotero](https://github.com/zotero/zotero).
