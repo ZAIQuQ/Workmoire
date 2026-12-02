@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Workmoire (拾序), a private single-user workspace server.
+"""Workmoire, a private single-user workspace server.
 
 The service intentionally uses only Python's standard library so the Tencent Cloud
 instance needs no package build step. SQLite is sufficient for one private user,

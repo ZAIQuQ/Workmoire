@@ -2,6 +2,22 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.21.0] — 2026-12-03
+
+- 统一使用 Workmoire 品牌名。更新关于、页面标题和中英文说明。
+- 全局搜索打开即显示置顶与最近编辑的文档，支持方向键选择、Enter 打开；搜索使用新鲜摘要，关闭时取消未完成的请求。
+- 桌面文档列表支持拖动和键盘调宽、双击恢复，也可独立收起；新增保留标签的紧凑列表，偏好在本机记忆。
+- 论文入口明确手动上传 PDF、来源链接可选，清理旧的链接导入提示。
+
+见[产品调研与迭代取舍](docs/product-research.md)及[使用说明](docs/user-guide.md)。
+
+### English
+
+- Use Workmoire as the sole product name throughout the interface and documentation.
+- Start search with pinned and recently edited documents. Navigate with arrow keys and Enter; refresh summaries on open and cancel requests on close.
+- Resize the desktop catalogue with pointer or keyboard, reset by double-clicking, or collapse it independently. A compact list keeps tags and organization controls visible. Preferences stay local.
+- Clarify that paper intake requires a manual PDF upload, with an optional source URL.
+
 ## [1.20.0] — 2026-12-02
 
 - 专注模式默认使用宽栏。阅读和编辑均可选择标准、宽栏或铺满，常规和专注布局分别记住设置。

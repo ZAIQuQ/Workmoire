@@ -1217,7 +1217,9 @@ test('global search loads later pages and keeps each document address usable',as
  await expect(page).toHaveURL(new RegExp('/documents/'+ids[0]+'$'));
  await expect(page.locator('#edit-title')).toHaveValue('Paged search fixture 0');
  await page.locator('#global-search-trigger').click();
- await expect(results).toHaveCount(53);
+ // Reopening refreshes the first page instead of keeping stale result metadata.
+ await expect(results).toHaveCount(50);
+ await expect(page.locator('#global-search')).toHaveValue('Paged search fixture');
 });
 
 test('a late global search cannot replace results for the current query',async({page})=>{
@@ -1238,4 +1240,72 @@ test('a late global search cannot replace results for the current query',async({
   await expect(page.locator('#search-results [data-search-id="2"]')).toContainText('Attention Is All You Need');
  }finally{release();}
  await expect(page.locator('#search-results [data-search-id="2"]')).toContainText('Attention Is All You Need');
+});
+
+
+test('quick search starts with current documents and supports keyboard opening without interrupting composition',async({page})=>{
+ await login(page);
+ const item=(await (await page.request.get('/api/items/1')).json()).item;
+ await page.request.post('/api/items/1/pin',{data:{pinned:true}});
+ try{
+  await page.locator('#global-search-trigger').click();
+  await expect(page.getByRole('group',{name:'置顶',exact:true})).toContainText(item.title);
+  const input=page.locator('#global-search'),results=page.locator('#search-results .search-result');
+  await expect(results.first()).toHaveAttribute('aria-selected','true');
+  await input.press('ArrowDown');
+  await expect(results.nth(1)).toHaveAttribute('aria-selected','true');
+  const target=await results.nth(1).getAttribute('href');
+  await input.press('Enter');
+  await expect(page).toHaveURL(new RegExp(target+'$'));
+  await expect(page.locator('.rich-document')).toBeVisible();
+  const before=await native(page);
+  await page.locator('#global-search-trigger').click();
+  await expect(results.first()).toBeVisible();
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition',{text:'论文',selectionStart:2,selectionEnd:2});
+  await input.dispatchEvent('keydown',{key:'Enter',isComposing:true});
+  await expect(page.locator('#search-dialog')).toBeVisible();
+  expect(await native(page)).toEqual(before);
+  await cdp.send('Input.insertText',{text:'论文'});
+  await input.fill('Attention Is All You Need');
+  await expect(page.locator('#search-results [data-search-id="2"]')).toBeVisible();
+  await input.press('Escape');
+  await expect(page.locator('#global-search-trigger')).toBeFocused();
+ }finally{await page.request.post('/api/items/1/pin',{data:{pinned:item.pinned}});}
+});
+
+test('catalogue layout resizes, collapses and compacts without replacing the draft or PDF',async({page})=>{
+ await login(page);
+ const created=await page.request.post('/api/items',{data:{kind:'note',title:'布局测试文档',tags:'布局检查',content:'## 第一节\n\n布局测试正文\n\n@[pdf](/files/'+'b'.repeat(32)+'?inline=1)'}});
+ await reopen(page,(await created.json()).item.id);
+ await page.locator('.native-pdf iframe').waitFor();
+ await page.locator('#edit-title').fill('布局测试文档 · 未保存');
+ await page.evaluate(()=>{window.layoutEditor=document.querySelector('.rich-document');window.layoutPDF=document.querySelector('.native-pdf iframe');});
+ const before=await native(page),grip=page.locator('#catalogue-resize');
+ await grip.focus();await grip.press('ArrowRight');
+ await expect(grip).toHaveAttribute('aria-valuenow','316');
+ const box=await grip.boundingBox();await page.mouse.move(box.x+4,box.y+100);await page.mouse.down();await page.mouse.move(box.x+64,box.y+100);await page.keyboard.press('Escape');await page.mouse.up();
+ await expect(grip).toHaveAttribute('aria-valuenow','316');
+ await page.locator('#catalogue-density').click();
+ await expect(page.locator('#catalogue-density')).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('.document-row-summary').first()).toBeHidden();
+ await expect(page.locator('.catalog-row-tags').filter({hasText:'布局检查'}).first()).toBeVisible();
+ const originalWidth=(await page.locator('#editor').boundingBox()).width;
+ await page.locator('#catalogue-collapse').click();
+ await expect(page.locator('.document-list-panel')).toBeHidden();
+ expect((await page.locator('#editor').boundingBox()).width).toBeGreaterThan(originalWidth+250);
+ await page.locator('#focus-mode').click();await page.locator('#focus-mode').click();
+ await expect(page.locator('.document-list-panel')).toBeHidden();
+ await page.locator('#catalogue-reopen').click();
+ await expect(page.locator('.document-list-panel')).toBeVisible();
+ expect(await native(page)).toEqual(before);
+ expect(await page.evaluate(()=>window.layoutEditor===document.querySelector('.rich-document')&&window.layoutPDF===document.querySelector('.native-pdf iframe'))).toBe(true);
+ await save(page);await page.reload();
+ await expect(page.locator('#catalogue-resize')).toHaveAttribute('aria-valuenow','316');
+ await expect(page.locator('#catalogue-density')).toHaveAttribute('aria-pressed','true');
+ await page.setViewportSize({width:390,height:844});
+ await expect(grip).toBeHidden();await expect(page.locator('#catalogue-reopen')).toBeHidden();
+ await page.locator('#back-to-list').click();
+ await expect(page.locator('.document-list-panel')).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

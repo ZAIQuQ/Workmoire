@@ -210,3 +210,7 @@ changes belong in normal commit history.
 ## 2026-12-01
 
 - Reproduced a failed public refresh after a successful private save. Verify the transactional refresh queue, recovery after a transient failure, revision restores, and invalidated share identities when changing live publication.
+
+## 2026-12-03 — Workspace navigation and product identity
+
+Use Workmoire as the sole brand across locales. Catalogue layout is bounded browser-local view state, not document content. Search keyboard navigation must preserve IME composition and cancel stale requests. See `docs/product-research.md`, `web/workspace-search.js`, and `web/catalogue-layout.js`.

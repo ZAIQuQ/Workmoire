@@ -1,3 +1,7 @@
+import {createWorkspaceSearch} from './workspace-search.js';
+window.WorkmoireSearch={create:createWorkspaceSearch};
+import {createCatalogueLayout} from './catalogue-layout.js';
+window.WorkmoireCatalogue={create:createCatalogueLayout};
 import {progressPanel,uploadFile} from './operation-progress.js';
 window.WorkmoireProgress={panel:progressPanel,upload:uploadFile};
 import {mountEditorToolbar} from './editor-toolbar.js';

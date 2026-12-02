@@ -4,22 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
-  <title>Workmoire · 拾序</title>
+  <title>Workmoire</title>
   <link rel="icon" href="/static/favicon.svg?v=4" type="image/svg+xml">
   <link rel="stylesheet" href="/static/vendor/katex.min.css?v=20261027">
   <link rel="stylesheet" href="/static/vendor/type.css?v=20261202-reading-layout">
   <link rel="stylesheet" href="/static/design-tokens.css?v=20261029-share-copy">
-  <link rel="stylesheet" href="/static/app.css?v=20261201-navigation-pages">
+  <link rel="stylesheet" href="/static/app.css?v=20261203-workspace-navigation">
   <link rel="stylesheet" href="/static/rich-editor.css?v=20261202-reading-layout">
   <link rel="stylesheet" href="/static/code-block.css?v=20261029-share-copy">
   <link rel="stylesheet" href="/static/editor-toolbar.css?v=20261029-share-copy">
   <link rel="stylesheet" href="/static/document-outline.css?v=20261202-reading-layout">
- <link rel="stylesheet" href="/static/organization.css?v=20261123-paper-acceptance">
+ <link rel="stylesheet" href="/static/organization.css?v=20261203-workspace-navigation">
   <link rel="stylesheet" href="/static/focus-mode.css?v=20261202-reading-layout">
   <link rel="stylesheet" href="/static/paper-desk.css?v=20261030-latex-outline">
   <link rel="stylesheet" href="/static/save-controls.css?v=20261030-latex-outline">
- <script defer src="/static/vendor/interface.js?v=20261202-reading-layout"></script>
-  <script defer src="/static/app.js?v=20261202-reading-layout"></script>
+ <script defer src="/static/vendor/interface.js?v=20261203-workspace-navigation"></script>
+  <script defer src="/static/app.js?v=20261203-workspace-navigation"></script>
 </head>
 <body>
   <section id="auth-view" class="auth-view is-hidden">
@@ -59,14 +59,14 @@
     <a id="bug-report-trigger" class="bug-report-trigger" href="/bugs/new" target="_blank" rel="noopener noreferrer" title="在新页面上报 Bug"><span data-icon="bug"></span>上报 Bug</a>
     <button id="sidebar-backdrop" class="sidebar-backdrop is-hidden" aria-label="收起导航" tabindex="-1"></button>
     <main class="main-content">
-      <header class="topbar"><button id="navigation-toggle" class="icon-button desktop-navigation-toggle" aria-label="收起侧边栏" aria-expanded="true" aria-controls="workspace-sidebar"><span data-icon="panel"></span></button><button id="mobile-menu" class="icon-button mobile-only" aria-label="打开导航" aria-controls="workspace-sidebar" aria-expanded="false"><span data-icon="menu"></span></button><div class="breadcrumbs"><span class="quiet">我的空间</span><span>/</span><strong id="page-heading">全部文档</strong></div><button id="global-search-trigger" class="search-trigger"><span data-icon="search"></span><span>搜索文档与附件</span><kbd>⌘ K</kbd></button><span class="service-dot" id="service-status" title="服务在线"></span></header>
+      <header class="topbar"><button id="navigation-toggle" class="icon-button desktop-navigation-toggle" aria-label="收起侧边栏" aria-expanded="true" aria-controls="workspace-sidebar"><span data-icon="panel"></span></button><button id="mobile-menu" class="icon-button mobile-only" aria-label="打开导航" aria-controls="workspace-sidebar" aria-expanded="false"><span data-icon="menu"></span></button><button id="catalogue-reopen" class="quiet-button catalogue-reopen" aria-label="展开文档列表" aria-controls="document-catalogue"><span data-icon="list"></span>文档列表</button><div class="breadcrumbs"><span class="quiet">我的空间</span><span>/</span><strong id="page-heading">全部文档</strong></div><button id="global-search-trigger" class="search-trigger"><span data-icon="search"></span><span>搜索文档与附件</span><kbd>⌘ K</kbd></button><span class="service-dot" id="service-status" title="服务在线"></span></header>
       <div id="page-content" class="page-content"></div>
     </main>
   </div>
 
   <dialog id="template-dialog" class="dialog"><div class="dialog-card template-dialog-card"><div class="dialog-head"><div><h2>新建文档</h2></div><button class="icon-button" data-close="template-dialog" aria-label="关闭"><span data-icon="close"></span></button></div><p class="dialog-note">选择直接记录内容，或导入论文 PDF。</p><div id="template-grid" class="template-grid"></div></div></dialog>
 
-  <dialog id="search-dialog" class="dialog"><div class="dialog-card search-dialog-card"><div class="search-box"><span data-icon="search"></span><input id="global-search" type="search" placeholder="搜索标题、正文、标签或附件…" autocomplete="off" aria-label="全局搜索"><button class="keycap" data-close="search-dialog">ESC</button></div><div id="search-results" class="search-results"><p class="empty-hint">输入关键词开始搜索。</p></div></div></dialog>
+  <dialog id="search-dialog" class="dialog" aria-label="搜索与切换文档"><div class="dialog-card search-dialog-card"><div class="search-box"><span data-icon="search"></span><input id="global-search" type="search" placeholder="搜索标题、正文、标签或附件…" autocomplete="off" aria-label="全局搜索" role="combobox" aria-autocomplete="list" aria-controls="search-results" aria-expanded="false"><button class="keycap" data-close="search-dialog">ESC</button></div><div id="search-results" class="search-results" role="listbox" aria-label="文档与附件"></div><div id="search-pagination"></div><footer class="search-footer"><span id="search-status" role="status"></span><span class="search-keyboard-help"><kbd>↑ ↓</kbd>选择 <kbd>Enter</kbd>打开</span></footer></div></dialog>
 
   <dialog id="link-dialog" class="dialog"><div class="dialog-card"><div class="dialog-head"><h2>链接一份文档</h2><button class="icon-button" data-close="link-dialog" aria-label="关闭"><span data-icon="close"></span></button></div><p class="dialog-note">选择文档后插入正文链接，保存后更新关联关系。</p><input id="link-search" class="control-input full" type="search" placeholder="搜索文档标题…" aria-label="搜索要关联的文档"><div id="link-results" class="picker-results"></div></div></dialog>
 

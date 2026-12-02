@@ -44,6 +44,9 @@ Use this skill for changes to the Workmoire source, tests, deployment, GitHub sy
 
 ## Document and paper workflow
 
+- Use Workmoire as the sole product name in every language; keep Chinese functional labels but do not introduce a translated or transliterated brand alias.
+- Keep catalogue width, density and collapse as bounded local view preferences. Navigation changes must preserve native document/PDF instances and drafts, and search must support composition-safe keyboard selection and cancel stale requests.
+
 - Keep the main interface centered on documents, papers, and a simple relationship view. Expose exactly two creation choices: blank document and paper materials. Blogs, plans, ideas and checklists belong to ordinary notes/tags. Preserve legacy records and drafts; do not delete user content when removing specialized creation flows.
 - Keep interface copy functional: labels name actions, empty states explain the next step, and placeholders describe accepted input. Do not add motivational slogans, background taglines, or decorative English headings that duplicate the page title.
 - Prefer a restrained document-tool visual style: neutral surfaces, clear text contrast, locally hosted variable sans-serif type with platform fallbacks, moderate shared corner radii, and one interaction accent. Avoid the rejected green/cream palette, pastel category decoration, oversized illustration panels, and unnecessary gradients or shadows. Apply shared visual tokens consistently to controls, dialogs, editor surfaces and the PDF reader; verify actual Chinese glyph fonts rather than relying only on a declared CSS stack.

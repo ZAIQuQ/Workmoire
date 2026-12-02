@@ -1,4 +1,16 @@
-# Workmoire · 拾序
+# Workmoire
+
+## 查找文档与调整列表
+
+点击右上角搜索，或在未选中文字时按 Ctrl / ⌘ K。空查询显示置顶与最近编辑的文档；
+输入关键词可搜索标题、正文、标签和附件。用 ↑ / ↓ 选择、Enter 打开，Escape 关闭。
+重新打开会刷新当前查询的第一页，加载更多可继续浏览。
+
+桌面上拖动文档列表右侧分隔线可调整宽度；双击恢复默认，也可以聚焦分隔线后用方向键调整、
+Home / End 选最窄或最宽、Escape 取消正在进行的拖动。列表标题旁的列表图标切换紧凑显示，
+隐藏摘要但保留标签和 pin；左箭头收起列表，上方“文档列表”重新展开。偏好只保存在当前浏览器。
+手机沿用文档列表与正文切换。
+
 
 A self-hosted, single-user workspace for academic notes and paper reading.
 The interface has three primary destinations: all documents, paper references,
