@@ -426,6 +426,9 @@ test('code highlighting coalesces typing and reuses unchanged blocks without cha
  const blocks=page.locator('.native-code-block');
  await expect(blocks.nth(1).locator('.hljs-keyword')).toHaveText('const');
  await save(page);
+ // Begin with a saved document so fixture insertion cannot join the typing undo group.
+ await reopen(page,await page.evaluate(()=>state.current.id));
+ await expect(blocks.nth(1).locator('.hljs-keyword')).toHaveText('const');
  const before=await page.evaluate(()=>({...state.editor.diagnostics.codeHighlighting}));
  await page.evaluate(()=>{
   const editor=state.editor.tiptap;
