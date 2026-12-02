@@ -2,6 +2,14 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.22.0] — 2026-12-03
+
+- 将鼠标移到表格左沿的行交界或上沿的列交界，点击「＋」即可在蓝线位置插入，支持首尾、合并单元格和横向滚动表格。插入可单独撤销。
+
+### English
+
+- Hover over a row boundary on the left edge or a column boundary on the top edge, then click the plus button to insert along the blue guide. This works at the outer edges and in tables with merged cells or horizontal scrolling. Each insertion can be undone on its own.
+
 ## [1.21.0] — 2026-12-03
 
 - 统一使用 Workmoire 品牌名。更新关于、页面标题和中英文说明。

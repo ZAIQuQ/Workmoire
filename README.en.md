@@ -9,7 +9,7 @@
 ## What you can do
 
 - **Read papers.** Upload a PDF and read it alongside your notes. Quotes link back to the source page.
-- **Write research notes.** Add equations, code, and checklists in the rich-text editor. Connect related material with tags and document links. Edits save automatically, with earlier versions available to restore.
+- **Write research notes.** Add equations, code, tables, and checklists in the rich-text editor. Connect related material with tags and document links. Edits save automatically, with earlier versions available to restore.
 - **Share selected documents.** Create read-only links with an optional password and expiry. Sharing runs as a separate service.
 
 Workmoire is for individual use and stores documents and attachments on your own machine. Codex assistance is off by default.

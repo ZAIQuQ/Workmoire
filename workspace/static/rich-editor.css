@@ -27,7 +27,7 @@
 .rich-document hr { margin: 1.5em 0; border-top: 1px solid var(--border); cursor: default; }
 .rich-document .ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rich-document .ProseMirror-gapcursor { height: 1em; }
-.rich-document .tableWrapper { overflow: visible; margin: 1.2em 0; max-width: 100%; width: 100%; container-type: inline-size; scrollbar-width: thin; scrollbar-color: var(--border) var(--surface); }
+.rich-document .tableWrapper { position: relative; overflow: visible; margin: 1.2em 0; max-width: 100%; width: 100%; container-type: inline-size; scrollbar-width: thin; scrollbar-color: var(--border) var(--surface); }
 .rich-document table { display: table; border-collapse: collapse; table-layout: fixed; width: 100%; margin: 0; overflow: visible; font-size: 14px; }
 .rich-document th, .rich-document td { position: relative; border: 1px solid var(--border); min-width: 80px; padding: 9px 12px; vertical-align: top; height: 42px; }
 .rich-document th { background: var(--surface); font-weight: 600; text-align: left; }
@@ -173,6 +173,25 @@
 .rich-document .tableWrapper[data-fixed-width="true"] > .table-scroll-area > table > tbody > tr > td { min-width: 0; overflow-wrap: anywhere; padding-inline: clamp(0px, calc(10cqw / var(--table-columns, 3)), 12px); }
 .rich-document .tableWrapper[data-fixed-width="true"] .native-inline-math { max-width: 100%; overflow-x: auto; }
 .rich-editor-shell[data-editable="false"] .column-resize-handle { display: none; }
+.table-insert-overlay { display: none; position: absolute; inset: 0; z-index: 4; pointer-events: none; user-select: none; }
+@media (any-hover: hover) and (any-pointer: fine) {
+  .rich-document[contenteditable="true"] .table-insert-overlay { display: block; }
+}
+.table-insert-rail { position: absolute; pointer-events: auto; }
+.table-insert-rail-top { top: -20px; left: 0; right: 0; height: 20px; }
+.table-insert-rail-left { left: -20px; top: 0; bottom: 0; width: 20px; }
+.table-insert-overlay[data-axis]::before { content: ""; position: absolute; background: var(--accent); border-radius: 1px; }
+.table-insert-overlay[data-axis="row"]::before { top: calc(var(--insert-position) - 1px); left: -9px; width: calc(var(--insert-length) + 9px); height: 2px; }
+.table-insert-overlay[data-axis="column"]::before { top: -9px; left: calc(var(--insert-position) - 1px); height: calc(var(--insert-length) + 9px); width: 2px; }
+.table-insert-button {
+  position: absolute; display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  transform: translate(-50%,-50%); border: 1px solid var(--accent); border-radius: 50%;
+  color: var(--accent); background: var(--paper); font: 500 16px/1 var(--ui-font);
+  cursor: pointer; pointer-events: auto;
+}
+.table-insert-button:hover,.table-insert-button:focus-visible { background: var(--accent); color: #fff; }
+.table-insert-overlay[data-axis="row"] .table-insert-button { top: var(--insert-position); left: -10px; }
+.table-insert-overlay[data-axis="column"] .table-insert-button { top: -10px; left: var(--insert-position); }
 .table-toolbar button[data-command="table-fixed-width"] { display: inline-flex; align-items: center; gap: 6px; }
 .table-width-check { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1px solid var(--border); border-radius: 4px; }
 .table-width-check .icon { width: 11px; height: 11px; visibility: hidden; }

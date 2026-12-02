@@ -1,6 +1,6 @@
 import {Table,TableView} from '@tiptap/extension-table';
-import {Plugin} from '@tiptap/pm/state';
-import {TableMap,findTable,columnResizingPluginKey} from '@tiptap/pm/tables';
+import {Plugin,Selection} from '@tiptap/pm/state';
+import {TableMap,addColumn,addRow,findTable,columnResizingPluginKey} from '@tiptap/pm/tables';
 import {closeHistory} from '@tiptap/pm/history';
 
 const views=new WeakMap();
@@ -24,12 +24,134 @@ export function selectedTable(editor){
  const selection=editor.state.selection;
  return selection.node?.type.name==='table'?{node:selection.node,pos:selection.from,start:selection.from+1}:findTable(selection.$from);
 }
+
+// Use the rendered grid, including columns hidden under a merged header.
+function nearestBoundary(elements, coordinate, start, end){
+ let low=0, high=elements.length-1;
+ if(high<0)return null;
+ while(low<high){
+  const mid=Math.floor((low+high)/2);
+  if(elements[mid].getBoundingClientRect()[end]<coordinate)low=mid+1;
+  else high=mid;
+ }
+ const bounds=elements[low].getBoundingClientRect();
+ return Math.abs(coordinate-bounds[start])<Math.abs(coordinate-bounds[end])
+  ? {index:low,position:bounds[start]}
+  : {index:low+1,position:bounds[end]};
+}
+
+class TableInsertControl {
+ constructor(renderer, view){
+  this.renderer=renderer;
+  this.view=view;
+  this.overlay=document.createElement('div');
+  this.overlay.className='table-insert-overlay';
+  this.overlay.contentEditable='false';
+  for(const edge of ['top','left']){
+   const rail=document.createElement('div');
+   rail.className='table-insert-rail table-insert-rail-'+edge;
+   rail.setAttribute('aria-hidden','true');
+   this.overlay.append(rail);
+  }
+  this.button=document.createElement('button');
+  this.button.type='button';
+  this.button.textContent='+';
+  this.button.hidden=true;
+  this.button.className='table-insert-button';
+  this.button.addEventListener('mousedown',event=>event.preventDefault());
+  this.button.addEventListener('click',()=>this.insert());
+  this.overlay.append(this.button);
+  renderer.dom.append(this.overlay);
+
+  this.events=new AbortController();
+  const options={signal:this.events.signal};
+  renderer.dom.addEventListener('pointermove',event=>this.hover(event),options);
+  renderer.dom.addEventListener('pointerleave',()=>this.clear(),options);
+  renderer.viewport.addEventListener('scroll',()=>this.clear(),{...options,passive:true});
+  renderer.dom.addEventListener('keydown',event=>{if(event.key==='Escape')this.clear();},options);
+ }
+
+ clear(){
+  if(!this.target)return;
+  this.target=null;
+  this.button.hidden=true;
+  delete this.overlay.dataset.axis;
+ }
+
+ hover(event){
+  const {view,renderer}=this;
+  if(!view.editable||view.composing||event.buttons||event.pointerType==='touch'||columnResizingPluginKey.getState(view.state)?.dragging){
+   this.clear();
+   return;
+  }
+  if(event.target===this.button)return;
+  const {clientX:x,clientY:y}=event;
+  const table=renderer.table.getBoundingClientRect();
+  const viewport=renderer.viewport.getBoundingClientRect();
+  const left=Math.max(table.left,viewport.left),right=Math.min(table.right,viewport.right);
+  const nearLeft=x<=left+5&&y>=table.top-6&&y<=table.bottom+6;
+  const nearTop=y<=table.top+5&&x>=left-6&&x<=right+6;
+  const isRow=nearLeft&&(!nearTop||x<left);
+  if(!isRow&&!nearTop){this.clear();return;}
+  const edge=isRow
+   ? nearestBoundary(renderer.contentDOM.rows,y,'top','bottom')
+   : nearestBoundary(renderer.colgroup.children,x,'left','right');
+  const coordinate=isRow?y:x;
+  if(!edge||Math.abs(edge.position-coordinate)>8||!isRow&&(edge.position<left-1||edge.position>right+1)){
+   this.clear();
+   return;
+  }
+  const bounds=renderer.dom.getBoundingClientRect();
+  this.target={isRow,index:edge.index,node:renderer.node};
+  this.overlay.dataset.axis=isRow?'row':'column';
+  this.overlay.style.setProperty('--insert-position',edge.position-(isRow?bounds.top:bounds.left)+'px');
+  this.overlay.style.setProperty('--insert-length',(isRow?right-left:table.height)+'px');
+  const name=isRow?'插入一行':'插入一列';
+  this.button.setAttribute('aria-label',name);
+  this.button.title=name;
+  this.button.hidden=false;
+ }
+
+ insert(){
+  const {view,renderer,target}=this;
+  this.clear();
+  if(!target||!view.editable||view.composing||target.node!==renderer.node)return;
+  const tableStart=view.posAtDOM(renderer.contentDOM,0);
+  const table=findTable(view.state.doc.resolve(tableStart));
+  if(table?.node!==target.node)return;
+  const map=TableMap.get(table.node);
+  const {isRow,index}=target;
+  if(index>(isRow?map.height:map.width))return;
+
+  const tr=closeHistory(view.state.tr);
+  const rect={map,tableStart:table.start,table:table.node};
+  if(isRow)addRow(tr,rect,index);
+  else addColumn(tr,rect,index);
+
+  // Move the caret to a new cell, skipping spans that cross this boundary.
+  const updated=TableMap.get(tr.doc.nodeAt(table.pos));
+  const length=isRow?updated.width:updated.height;
+  for(let i=0;i<length;i++){
+   const offset=isRow?index*updated.width+i:i*updated.width+index;
+   const cell=updated.map[offset];
+   if(index>0&&cell===updated.map[offset-(isRow?updated.width:1)])continue;
+   tr.setSelection(Selection.near(tr.doc.resolve(table.start+cell+1),1));
+   break;
+  }
+  finishCommand(view,tr);
+  view.focus();
+ }
+
+ destroy(){this.events.abort();}
+}
+
 class DocumentTableView extends TableView {
  constructor(node,minWidth,view,attributes){
   super(node,minWidth,view,attributes);views.set(this.dom,this);
   this.viewport=document.createElement('div');this.viewport.className='table-scroll-area';this.dom.insertBefore(this.viewport,this.table);this.viewport.append(this.table);
   this.scrollbar=document.createElement('input');this.scrollbar.type='range';this.scrollbar.className='table-horizontal-scroll';this.scrollbar.min='0';this.scrollbar.step='1';this.scrollbar.value='0';this.scrollbar.contentEditable='false';this.scrollbar.setAttribute('aria-label','表格横向滚动');this.scrollbar.title='横向滚动表格';this.scrollbar.hidden=true;this.dom.append(this.scrollbar);
   this.scrollbar.oninput=()=>{this.viewport.scrollLeft=Number(this.scrollbar.value);};this.onScroll=()=>this.syncScrollValue();this.viewport.addEventListener('scroll',this.onScroll,{passive:true});
+  this.insertion=new TableInsertControl(this,view);
   this.frame=0;this.destroyed=false;this.observer=new ResizeObserver(()=>this.scheduleScrollbar());this.observer.observe(this.viewport);this.observer.observe(this.table);this.paint();
  }
  syncScrollValue(){this.scrollbar.value=String(this.viewport.scrollLeft);this.scrollbar.setAttribute('aria-valuetext',Math.round(this.viewport.scrollLeft/Math.max(1,Number(this.scrollbar.max))*100)+'%');}
@@ -45,25 +167,26 @@ class DocumentTableView extends TableView {
   Array.from(this.colgroup.children).forEach((col,index)=>{col.style.minWidth='0';col.style.width=isFixed?widths[index]/total*100+'%':widths[index]+'px';});
   this.table.style.width=isFixed?'100%':total+'px';this.table.style.minWidth='0';this.scheduleScrollbar();
  }
- update(node){if(node.type!==this.node.type)return false;this.node=node;this.paint();return true;}
+ update(node){if(node.type!==this.node.type)return false;this.insertion.clear();this.node=node;this.paint();return true;}
  measuredWidths(){return Array.from(this.colgroup.children,col=>Math.max(.1,col.getBoundingClientRect().width));}
- stopEvent(event){return event.target===this.scrollbar;}
- destroy(){this.destroyed=true;this.observer.disconnect();cancelAnimationFrame(this.frame);this.viewport.removeEventListener('scroll',this.onScroll);this.scrollbar.oninput=null;views.delete(this.dom);}
+ stopEvent(event){return event.target===this.scrollbar||this.insertion.overlay.contains(event.target);}
+ ignoreMutation(record){return this.insertion.overlay.contains(record.target)||super.ignoreMutation(record);}
+ destroy(){this.insertion.destroy();this.destroyed=true;this.observer.disconnect();cancelAnimationFrame(this.frame);this.viewport.removeEventListener('scroll',this.onScroll);this.scrollbar.oninput=null;views.delete(this.dom);}
 }
 function tableView(editor,table){return views.get(editor.view.nodeDOM(table.pos));}
-function finishCommand(editor,tr){if(!tr.docChanged)return false;editor.view.dispatch(tr);editor.view.dispatch(closeHistory(editor.state.tr));return true;}
+function finishCommand(view,tr){if(!tr.docChanged)return false;view.dispatch(tr);view.dispatch(closeHistory(view.state.tr));return true;}
 export function equalizeColumns(editor){
  const table=selectedTable(editor);if(!editor.isEditable||!table)return false;
  const renderer=tableView(editor,table),count=TableMap.get(table.node).width;if(!renderer||!count)return false;
  const width=renderer.table.getBoundingClientRect().width/count,values=storedWidths(Array(count).fill(width),fixed(table.node));
- return finishCommand(editor,writeWidths(closeHistory(editor.state.tr),table,values));
+ return finishCommand(editor.view,writeWidths(closeHistory(editor.state.tr),table,values));
 }
 export function toggleTableWidth(editor){
  const table=selectedTable(editor);if(!editor.isEditable||!table)return false;
  const renderer=tableView(editor,table),isFixed=fixed(table.node);let tr=closeHistory(editor.state.tr);
  if(isFixed&&renderer)tr=writeWidths(tr,table,storedWidths(renderer.measuredWidths(),false));
  tr.setNodeMarkup(table.pos,null,{...table.node.attrs,fixedWidth:!isFixed});
- return finishCommand(editor,tr);
+ return finishCommand(editor.view,tr);
 }
 function boundedResizePlugin(base){
  let disposeDrag=null;

@@ -837,6 +837,83 @@ test('toolbar controls remain reachable at narrow widths and font changes preser
 async function resizeTableColumn(page,cell,delta){const bounds=await cell.boundingBox();await page.mouse.move(bounds.x+bounds.width-1,bounds.y+12);await page.mouse.down();await page.mouse.move(bounds.x+bounds.width+delta,bounds.y+12,{steps:8});await page.mouse.up();}
 async function tableSize(table){return table.evaluate(el=>({width:el.getBoundingClientRect().width,viewport:el.parentElement.clientWidth,overflow:el.parentElement.scrollWidth,scrollLeft:el.parentElement.scrollLeft,columns:Array.from(el.querySelectorAll(':scope > colgroup > col'),col=>col.getBoundingClientRect().width)}));}
 
+async function hoverTableBoundary(page,table,axis,index){
+ const point=await table.evaluate((element,{axis,index})=>{
+  const table=element.getBoundingClientRect();
+  const viewport=element.parentElement.getBoundingClientRect();
+  const grid=axis==='row'?element.rows:element.querySelectorAll(':scope > colgroup > col');
+  const edge=grid[index===0?0:index-1].getBoundingClientRect();
+  return axis==='row'
+   ? {x:viewport.left-5,y:index===0?edge.top:edge.bottom}
+   : {x:index===0?edge.left:edge.right,y:table.top-5};
+ },{axis,index});
+ await page.mouse.move(point.x,point.y);
+ return page.getByRole('button',{name:axis==='row'?'插入一行':'插入一列',exact:true});
+}
+
+test('table edge insertion follows the hovered boundary and supports undo and save',async({page})=>{
+ await login(page);
+ await blank(page,'浏览器测试：直接在边界插入表格行列');
+ await setContent(page,'| A | B | C |\n| --- | --- | --- |\n| D | E | F |\n| G | H | I |');
+ const table=page.locator('.rich-document table');
+ const initial=(await native(page)).document;
+
+ const row=await hoverTableBoundary(page,table,'row',2);
+ await expect(row).toBeVisible();
+ expect((await native(page)).document).toEqual(initial);
+ await row.click();
+ await expect(table.locator('tr')).toHaveCount(4);
+ await expect(table.locator('tr').nth(2)).toHaveText('');
+ await expect(table.locator('tr').nth(3)).toContainText('G');
+ await page.keyboard.insertText('新的一行');
+ await expect(table.locator('tr').nth(2).locator('td').first()).toHaveText('新的一行');
+ const withRow=(await native(page)).document;
+
+ const column=await hoverTableBoundary(page,table,'column',1);
+ await column.click();
+ await expect(table.locator('tr').first().locator('th,td')).toHaveText(['A','','B','C']);
+ await page.keyboard.press('Control+z');
+ expect((await native(page)).document).toEqual(withRow);
+ await page.keyboard.press('Control+Shift+z');
+ await expect(table.locator('tr').first().locator('th,td')).toHaveText(['A','','B','C']);
+
+ await (await hoverTableBoundary(page,table,'row',4)).click();
+ await expect(table.locator('tr')).toHaveCount(5);
+ await save(page);
+ const id=await page.evaluate(()=>state.current.id);
+ await page.reload();
+ await expect(table.locator('tr')).toHaveCount(5);
+ await expect(table.locator('tr').first().locator('th,td')).toHaveText(['A','','B','C']);
+ await page.locator('[data-mode="read"]').click();
+ await expect(await hoverTableBoundary(page,table,'column',2)).toHaveCount(0);
+});
+
+test('table edge insertion uses the scrolled grid and preserves merged cells',async({page})=>{
+ await login(page);
+ await blank(page,'浏览器测试：滚动表格与合并单元格的边界');
+ await page.evaluate(()=>{
+  const cell=(label,colwidth,colspan=1,rowspan=1)=>({type:'tableCell',attrs:{colwidth,colspan,rowspan},content:[{type:'paragraph',content:[{type:'text',text:label}]}]});
+  state.editor.tiptap.commands.setContent({type:'doc',content:[
+   {type:'table',attrs:{fixedWidth:false},content:[
+    {type:'tableRow',content:[cell('跨两列',[290,300],2),cell('跨两行',[320],1,2)]},
+    {type:'tableRow',content:[cell('甲',[290]),cell('乙',[300])]},
+    {type:'tableRow',content:[cell('一',[290]),cell('二',[300]),cell('三',[320])]},
+   ]},{type:'paragraph'},
+  ]});
+ });
+ const table=page.locator('.rich-document table');
+ await table.evaluate(el=>{el.parentElement.scrollLeft=180;});
+ await expect.poll(async()=>(await tableSize(table)).scrollLeft).toBeGreaterThan(0);
+ await (await hoverTableBoundary(page,table,'column',1)).click();
+ await expect(table.getByText('跨两列')).toBeVisible();
+ await expect(table.locator('td').first()).toHaveAttribute('colspan','3');
+ await expect(table.locator('tbody tr').nth(1).locator('td')).toHaveText(['甲','','乙']);
+ await (await hoverTableBoundary(page,table,'row',1)).click();
+ await expect(table.locator('td').filter({hasText:'跨两行'})).toHaveAttribute('rowspan','3');
+ await expect(table.locator('tbody tr').nth(2).locator('td')).toHaveText(['甲','','乙']);
+ await save(page);
+});
+
 test('fixed tables stay within the body while column resizing and equal distribution support undo',async({page})=>{
  await login(page);await blank(page,'浏览器测试：固定表宽与等宽列');await insert(page,'table');const table=page.locator('.rich-document table'),first=table.locator('th').first();await first.click();await page.keyboard.insertText('LongResearchToken'.repeat(24));await expect(table).toHaveAttribute('data-fixed-width','true');const toggle=page.getByRole('switch',{name:'固定宽度',exact:true});await expect(toggle).toHaveAttribute('aria-checked','true');const initial=await tableSize(table);expect(initial.width).toBeLessThanOrEqual(initial.viewport+1);expect(initial.overflow).toBeLessThanOrEqual(initial.viewport+1);
  const original=await native(page),edge=await first.boundingBox();await page.mouse.move(edge.x+edge.width-1,edge.y+12);await page.mouse.down();await page.mouse.move(edge.x+edge.width+45,edge.y+12);await page.keyboard.press('Escape');await page.mouse.up();expect((await native(page)).document).toEqual(original.document);

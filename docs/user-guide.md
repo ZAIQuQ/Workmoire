@@ -65,6 +65,11 @@ switch to the read-only Write tab and copy the original LaTeX source. They also
 see the rendered result and a right-hand document outline. In focus mode the
 outline is wider and can be collapsed from the same directory control.
 
+To insert a row, hover where two rows meet along the left edge of a table.
+For a column, hover at a divider along the top edge. Click the plus button to
+insert at the blue guide. The first and last edges also work. You can undo
+each insertion separately. On touch screens, use the table toolbar.
+
 Click in a table to reveal **每列等宽** (equal columns) and **固定宽度** (fixed
 width) in the table toolbar. Fixed width is on by default, including for older
 tables without a mode setting: the table fits the body, text wraps inside cells,
