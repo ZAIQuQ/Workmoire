@@ -673,8 +673,15 @@ test('sharing controls and reader remain usable at phone widths',async({page,bro
 test('About and version links preserve the current draft and show honest release states',async({page})=>{
  await login(page);await expect(page.locator('#app-version')).toHaveText('v'+releaseVersion);await page.evaluate(()=>openDocument(1,true));await expect(page.locator('.rich-document .katex').first()).toBeVisible();await page.screenshot({path:'artifacts/rich/readme-desktop.png'});
  await page.locator('.rich-document').click();await page.keyboard.press('Control+End');await page.keyboard.insertText(' 本机草稿保留');
+ const versionCheck='**/api/version?check=1';
+ await page.route(versionCheck,async route=>{
+  const response=await route.fetch();
+  const release=await response.json();
+  await route.fulfill({response,json:{...release,notes:'参阅[使用说明](docs/user-guide.md)。'}});
+ });
  await page.locator('#settings-button').click();await page.locator('#about-button').click();await expect(page.getByRole('dialog',{name:'关于 Workmoire'})).toBeVisible();await expect(page.locator('#about-status')).toHaveText('已是 GitHub 最新发布版本');await expect(page.locator('#about-version')).toHaveText('v'+releaseVersion);await expect(page.locator('#about-notes a').filter({hasText:'使用说明'})).toHaveAttribute('href','https://github.com/ZAIQuQ/Workmoire/blob/main/docs/user-guide.md');await expect(page.locator('#about-github')).toHaveAttribute('href','https://github.com/ZAIQuQ/Workmoire');await expect(page.locator('#about-github .icon')).toHaveCount(2);await expect(page.locator('#about-changelog')).toHaveAttribute('href',/CHANGELOG.md$/);await page.screenshot({path:'artifacts/rich/about-desktop.png'});
  await page.locator('.about-close').click();await expect(page.locator('.rich-document')).toContainText('本机草稿保留');await expect(page.locator('#save-state')).toContainText('未保存');
+ await page.unroute(versionCheck);
  const local=await (await page.request.get('/api/version')).json();
  await page.route('**/api/version?check=1',route=>route.fulfill({json:{...local,latest:{status:'unavailable'}}}));await page.locator('#app-version').click();await expect(page.locator('#about-status')).toContainText('暂时无法检查');await page.locator('.about-close').click();
  await page.unroute('**/api/version?check=1');await page.route('**/api/version?check=1',route=>route.fulfill({json:{...local,latest:{status:'available',version:'9.0.0',comparison:'newer',url:'https://github.com/ZAIQuQ/Workmoire/releases/tag/v9.0.0',notes:'## 新版本\n\n更新说明。'}}}));await page.setViewportSize({width:390,height:844});await page.locator('#mobile-menu').click();await page.locator('#app-version').click();await expect(page.locator('#about-status')).toHaveText('有新版本 v9.0.0');await expect(page.locator('#about-latest')).toHaveAttribute('href',/v9.0.0$/);await expect(page.locator('#about-github')).toBeInViewport();expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);await page.screenshot({path:'artifacts/rich/about-mobile.png'});await page.keyboard.press('Escape');await expect(page.locator('#about-dialog')).toHaveCount(0);await expect(page.locator('.rich-document')).toContainText('本机草稿保留');

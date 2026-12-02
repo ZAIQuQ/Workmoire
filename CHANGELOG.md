@@ -6,6 +6,8 @@
 
 - 将鼠标移到表格左沿的行交界或上沿的列交界，点击「＋」即可在蓝线位置插入，支持首尾、合并单元格和横向滚动表格。插入可单独撤销。
 
+见[表格编辑说明](docs/user-guide.md#tables)。
+
 ### English
 
 - Hover over a row boundary on the left edge or a column boundary on the top edge, then click the plus button to insert along the blue guide. This works at the outer edges and in tables with merged cells or horizontal scrolling. Each insertion can be undone on its own.
