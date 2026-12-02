@@ -214,3 +214,7 @@ changes belong in normal commit history.
 ## 2026-12-03 — Workspace navigation and product identity
 
 Use Workmoire as the sole brand across locales. Catalogue layout is bounded browser-local view state, not document content. Search keyboard navigation must preserve IME composition and cancel stale requests. See `docs/product-research.md`, `web/workspace-search.js`, and `web/catalogue-layout.js`.
+
+## 2026-12-03 — Remove disposable files after verification
+
+Delete one-off scripts and generated test artifacts once they have served their purpose. Check references before removing replaced documentation media. The maintenance workflow now includes this cleanup step.
