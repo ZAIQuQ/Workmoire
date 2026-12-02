@@ -2,6 +2,20 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.20.0] — 2026-12-02
+
+- 专注模式默认使用宽栏。阅读和编辑均可选择标准、宽栏或铺满，常规和专注布局分别记住设置。
+- 新增本地 Atkinson Hyperlegible Next 和 Source Serif 4，分别搭配 Noto Sans SC 和 Noto Serif SC 中文字形。
+- 长文目录支持关键词筛选，按 Enter 跳到第一条匹配章节。
+- 编辑器复用未变更段落的行距状态，减少更新工具栏时的遍历。
+
+### English
+
+- Focus mode defaults to a wider text column. Select standard, wide or full width, with separate preferences for regular and focus layouts.
+- Add locally served Atkinson Hyperlegible Next and Source Serif 4, with corresponding Noto fonts for Chinese glyphs.
+- Filter long outlines by heading text and press Enter to jump to the first match.
+- Reuse line spacing summaries for unchanged document blocks when updating the toolbar.
+
 ## [1.19.0] — 2026-12-01
 
 - 保存正文和恢复历史版本会在同一数据库事务中登记分享同步。后台合并同一文档的更新，服务重启后继续处理，临时故障会自动重试。

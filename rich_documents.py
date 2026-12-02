@@ -86,7 +86,7 @@ def normalized_rich_content(value: object, markdown: str | None = None) -> str:
             raise ValueError('文档属性格式无效')
         attrs = {}
         if kind == 'doc' and raw.get('bodyFont') is not None:
-            if not isinstance(raw['bodyFont'], str) or raw['bodyFont'] not in ('system', 'sans', 'serif', 'inter', 'mono'):
+            if not isinstance(raw['bodyFont'], str) or raw['bodyFont'] not in ('system', 'sans', 'serif', 'inter', 'atkinson', 'source-serif', 'mono'):
                 raise ValueError('正文字体无效')
             attrs['bodyFont'] = raw['bodyFont']
         if kind in {'paragraph', 'heading'} and raw.get('textAlign') is not None:

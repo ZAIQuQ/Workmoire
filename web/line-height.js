@@ -4,6 +4,23 @@ import {closeHistory} from '@tiptap/pm/history';
 export const LINE_HEIGHT_VALUES=['default','1','1.15','1.5','1.75','2'];
 export const validLineHeight=value=>LINE_HEIGHT_VALUES.includes(value)?value:'default';
 
+const lineHeightByNode = new WeakMap();
+
+// ProseMirror reuses unchanged nodes across transactions and all nodes on selection changes.
+function subtreeLineHeight(node) {
+ if (lineHeightByNode.has(node)) return lineHeightByNode.get(node);
+ let value = node.type.name === 'paragraph' || node.type.name === 'heading'
+  ? validLineHeight(node.attrs.lineHeight) : null;
+ for (let index = 0; index < node.childCount && value !== 'mixed'; index++) {
+  const child = subtreeLineHeight(node.child(index));
+  if (child !== null) value = value === null || value === child ? child : 'mixed';
+ }
+ lineHeightByNode.set(node, value);
+ return value;
+}
+
+export const documentLineHeight = doc => subtreeLineHeight(doc) ?? 'default';
+
 export const lineHeightExtension=Extension.create({
  name:'workmoireLineHeight',
  addGlobalAttributes(){return [{types:['paragraph','heading'],attributes:{lineHeight:{

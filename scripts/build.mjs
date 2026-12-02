@@ -16,7 +16,7 @@ await cp("node_modules/katex/dist/fonts","workspace/static/vendor/fonts",{recurs
 let typeCSS="";
 await rm("workspace/static/vendor/type",{recursive:true,force:true});
 await mkdir("workspace/static/vendor/type",{recursive:true});
-for(const family of ["inter","noto-sans-sc","noto-serif-sc"]){
+for(const family of ["inter","noto-sans-sc","noto-serif-sc","atkinson-hyperlegible-next","source-serif-4"]){
   const root="node_modules/@fontsource-variable/"+family;
   const css=await readFile(root+"/index.css","utf8");
   const files=[...css.matchAll(/url\(\.\/files\/([^)]*)\)/g)].map(match=>match[1]);

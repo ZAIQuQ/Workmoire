@@ -2,8 +2,8 @@ import {blockIndentExtension,handleEditorTab,indentContent} from './editor-inden
 import {InlineCode} from './inline-code.js';
 import {guardCompositionShortcuts} from './composition-guard.js';
 import {DocumentTable,equalizeColumns,toggleTableWidth,selectedTable} from './document-table.js';
-import {DocumentFontStep,documentFontExtension,documentFontKey,validBodyFont} from './document-font.js';
-import {applyLineHeight,lineHeightExtension,validLineHeight} from './line-height.js';
+import {DocumentFontStep,documentFontExtension,documentFontKey,validBodyFont,BODY_FONT_VALUES} from './document-font.js';
+import {applyLineHeight,lineHeightExtension,documentLineHeight} from './line-height.js';
 import {Editor, Extension} from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import {Markdown} from '@tiptap/markdown';
@@ -325,8 +325,8 @@ export function mountRichEditor(host,options={}){
   setHeading:level=>level?editor.chain().focus().setHeading({level:Number(level)}).run():editor.chain().focus().setParagraph().run(),
   tableFixedWidth:()=>selectedTable(editor)?.node.attrs.fixedWidth!==false,
   bodyFont,
-  setBodyFont(value){if(!editor.isEditable||!['system','sans','serif','inter','mono'].includes(value)||bodyFont()===value)return;editor.view.dispatch(closeHistory(editor.state.tr).step(new DocumentFontStep(value,bodyFont())));editor.view.dispatch(closeHistory(editor.state.tr));},
-  lineHeight:()=>{let value='default',seen=false,mixed=false;editor.state.doc.descendants(node=>{if(!['paragraph','heading'].includes(node.type.name))return;const current=validLineHeight(node.attrs.lineHeight);if(!seen){value=current;seen=true;}else if(value!==current)mixed=true;});return mixed?'default':value;},
+  setBodyFont(value){if(!editor.isEditable||!BODY_FONT_VALUES.includes(value)||bodyFont()===value)return;editor.view.dispatch(closeHistory(editor.state.tr).step(new DocumentFontStep(value,bodyFont())));editor.view.dispatch(closeHistory(editor.state.tr));},
+  lineHeight:()=>documentLineHeight(editor.state.doc),
   setLineHeight(value,bookmark){return applyLineHeight(editor,value,bookmark);},
   restoreBookmark,
   setColor(color,{focus=true}={}){const chain=editor.chain();if(focus)chain.focus();return color?chain.setColor(color).run():chain.unsetColor().run();},

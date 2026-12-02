@@ -701,6 +701,51 @@ test('focus mode concentrates writing and reading in one compact header while pr
  await page.locator('[data-mode="write"]').click();await page.locator('#edit-title').fill('专注模式中修改的标题');await expect(page.locator('#save-state')).toHaveText('未保存');await page.locator('[data-mode="read"]').click();await expect(page.locator('#save-content')).toBeVisible();await save(page);await expect(page.locator('#save-content')).toBeHidden();await expect(page.locator('#toast')).toBeHidden();await page.locator('[data-mode="write"]').click();await page.screenshot({path:'artifacts/rich/focus-write.png'});await page.locator('#focus-mode').click();await expect(page.locator('.document-title-block #edit-title')).toHaveValue('专注模式中修改的标题');await expect(page.locator('.document-subline .view-modes')).toBeVisible();await expect(page.locator('.editor-toolbar')).toBeVisible();expect(await page.evaluate(()=>window.focusPDF===document.querySelector('.native-pdf iframe'))).toBe(true);expect((await native(page)).document).toEqual(before.document);const id=await page.evaluate(()=>state.current.id);await reopen(page,id);await expect(page.locator('#edit-title')).toHaveValue('专注模式中修改的标题');
 });
 
+test('wide focus layout and chapter search keep the document and selection intact',async({page})=>{
+ await page.setViewportSize({width:2560,height:1100});
+ await login(page);
+ await blank(page,'宽栏阅读');
+ const chapters=Array.from({length:14},(_,i)=>'## 方法 章节 '+i+'\n\n'+('这一段包含双语 mixed text。'.repeat(28)));
+ await setContent(page,chapters.join('\n\n')+'\n\n@[pdf](/files/'+('b'.repeat(32))+'?inline=1)');
+ await save(page);
+ const width=page.locator('#document-width'),editor=page.locator('.rich-document');
+ await expect(width).toHaveValue('standard');
+ await page.locator('#focus-mode').click();
+ await expect(width).toHaveValue('wide');
+ const wide=(await editor.boundingBox()).width;
+ expect(wide).toBeGreaterThan(1500);
+ await page.evaluate(()=>{
+  window.widthPDF=document.querySelector('.native-pdf iframe');
+  state.editor.tiptap.commands.setTextSelection({from:2,to:5});
+ });
+ const selection=await page.evaluate(()=>state.editor.tiptap.state.selection.toJSON());
+ const before=await native(page);
+ await width.selectOption('full');
+ expect((await editor.boundingBox()).width).toBeGreaterThan(2000);
+ expect(await page.evaluate(()=>window.widthPDF===document.querySelector('.native-pdf iframe'))).toBe(true);
+ expect(await page.evaluate(()=>state.editor.tiptap.state.selection.toJSON())).toEqual(selection);
+ const search=page.getByRole('searchbox',{name:'搜索章节'});
+ await search.fill('方法 13');
+ const rail=page.locator('#document-outline');
+ await expect(rail.locator('[data-outline-index]:visible')).toHaveCount(1);
+ await search.press('Enter');
+ await expect(editor.getByRole('heading',{name:'方法 章节 13',exact:true})).toBeInViewport();
+ await search.fill('没有这一章');
+ await expect(rail.getByRole('status')).toHaveText('没有匹配的章节。');
+ await search.press('Escape');
+ await expect(search).toHaveValue('');
+ await expect(rail.locator('[data-outline-index]:visible')).toHaveCount(14);
+ await page.locator('[data-mode="read"]').click();
+ await expect(width).toHaveValue('full');
+ await expect(editor).toHaveAttribute('contenteditable','false');
+ await expect(page.locator('#save-state')).toHaveText('已保存');
+ expect(await native(page)).toEqual(before);
+ await page.locator('#focus-mode').click();
+ await expect(width).toHaveValue('standard');
+ await page.locator('#focus-mode').click();
+ await expect(width).toHaveValue('full');
+});
+
 test('focus controls, menus and outline remain reachable on narrow screens and Escape restores the regular layout',async({page})=>{
  await login(page);await blank(page,'很长的文档标题用于确认专注模式顶栏不会挤占正文或横向溢出');await setContent(page,'## 开始\n\n'+('正文内容\n\n'.repeat(30))+'## 结尾');await page.locator('.rich-document > p').nth(12).evaluate(node=>{const scroll=document.querySelector('.rich-editor-scroll');scroll.scrollTop+=node.getBoundingClientRect().top-scroll.getBoundingClientRect().top-16;window.focusReadingAnchor=node;});await page.locator('#focus-mode').click();await expect.poll(()=>page.evaluate(()=>window.focusReadingAnchor.getBoundingClientRect().top-document.querySelector('.rich-editor-scroll').getBoundingClientRect().top)).toBeCloseTo(16,0);
  for(const width of [768,390,320]){await page.setViewportSize({width,height:844});await expect(page.locator('#focus-mode')).toBeInViewport();await expect(page.locator('#focus-tools-toggle')).toBeInViewport();await expect(page.locator('#save-content')).toBeInViewport();await expect(page.locator('.focus-view-controls [data-mode="read"]')).toBeInViewport();expect(await page.locator('.document-topline').evaluate(el=>el.getBoundingClientRect().height)).toBeLessThan(50);expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);}
@@ -721,6 +766,45 @@ test('document outline state resets on document changes and follows content refl
  const rail=page.locator('#document-outline'),links=rail.locator('[data-outline-index]');await expect(links).toHaveCount(3);await expect(page.frameLocator('.native-pdf iframe').locator('.page canvas').first()).toBeVisible();await page.evaluate(()=>window.outlinePDF=document.querySelector('.native-pdf iframe'));
  await page.locator('[data-mode="read"]').click();await links.nth(1).click();await page.locator('.native-code-block .code-fold').click();await links.last().click();await expect(page.locator('.rich-document h2').last()).toBeInViewport();expect(await page.evaluate(()=>window.outlinePDF===document.querySelector('.native-pdf iframe'))).toBeTruthy();await expect(page.locator('#save-state')).toHaveText('已保存');
  await blank(page,'浏览器测试：没有标题的文档');await expect(rail.locator('.outline-empty')).toBeVisible();await expect(rail.locator('[data-outline-index]')).toHaveCount(0);await setContent(page,'# 新文档标题\n\n新正文');await expect(rail.getByRole('button',{name:'新文档标题',exact:true})).toBeVisible();await expect(rail.locator('[data-outline-index]')).toHaveCount(1);
+});
+
+test('new body fonts load locally with Chinese fallback and survive saving and sharing',async({page,browser})=>{
+ await login(page);
+ await blank(page,'双语正文字体');
+ await setContent(page,'中文阅读 English 1 l I');
+ const content=page.locator('.rich-document > p').first();
+ for(const [value,face,cjk] of [
+  ['atkinson','Atkinson Hyperlegible Next','Noto Sans SC'],
+  ['source-serif','Source Serif 4','Noto Serif SC']
+ ]){
+  await page.locator('#body-font').selectOption(value);
+  await expect(content).toHaveCSS('font-family',new RegExp(face));
+  await page.evaluate(()=>document.fonts.ready);
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('CSS.enable');
+  const {root}=await cdp.send('DOM.getDocument');
+  const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:'.rich-document > p'});
+  const {fonts}=await cdp.send('CSS.getPlatformFontsForNode',{nodeId});
+  expect(fonts.some(font=>font.familyName.includes(face)&&font.isCustomFont&&font.glyphCount>0)).toBe(true);
+  expect(fonts.some(font=>font.familyName.includes(cjk)&&font.isCustomFont&&font.glyphCount>0)).toBe(true);
+  await cdp.detach();
+ }
+ await save(page);
+ const id=await page.evaluate(()=>state.current.id);
+ await reopen(page,id);
+ await expect(page.locator('#body-font')).toHaveValue('source-serif');
+ await page.locator('#share-document').click();
+ await page.locator('#share-create').click();
+ await expectShareLink(page);
+ const share={url:await page.locator('#share-link').inputValue(),password:await page.locator('#share-owner-password').inputValue()};
+ const context=await browser.newContext();
+ try{
+  const guest=await context.newPage();
+  await unlockShare(guest,share);
+  await expect(guest.locator('.rich-document')).toHaveAttribute('data-body-font','source-serif');
+  expect(await guest.evaluate(async()=>Boolean((await document.fonts.load('16px "Source Serif 4 Variable"','English')).length))).toBe(true);
+ }finally{await context.close();}
 });
 
 test('whole-document fonts persist through save, undo and protected sharing without replacing PDF nodes',async({page,browser})=>{

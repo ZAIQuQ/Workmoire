@@ -6,6 +6,7 @@
 .outline-heading strong { font-size: 12px; font-weight: 500; color: var(--muted); }
 .outline-close { display: none; width: 26px; height: 26px; }
 .outline-close .icon { width: 15px; height: 15px; }
+.outline-search { flex: none; width: 100%; min-width: 0; margin: 0 0 9px; padding: 6px 9px; font: 13px/1.5 var(--ui-font); }
 .outline-navigation { min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; overscroll-behavior: contain; padding: 2px; }
 .outline-navigation ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 3px; }
 .outline-navigation button { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; width: 100%; padding: 7px 8px 7px calc(9px + var(--outline-indent, 0px)); border-left: 2px solid transparent; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; text-align: left; font: 12px/1.65 var(--ui-font); color: var(--muted); }

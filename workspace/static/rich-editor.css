@@ -147,7 +147,7 @@
 }
 
 .rich-editor-shell[data-editable="false"] .ProseMirror-selectednode { outline: none; }
-@media (min-width: 1360px) { .document-editor:has(.doc-inspector:not(.is-hidden)) .writing-area { padding-right: 280px; } }
+@media (min-width: 1360px) { body:not(.focus-mode) .document-editor:has(.doc-inspector:not(.is-hidden)) .writing-area { padding-right: 280px; } }
 
 .document-location { overflow: hidden; }
 .document-location .save-state { overflow: hidden; text-overflow: ellipsis; }
@@ -160,6 +160,8 @@
 .rich-document[data-body-font="sans"] { font-family: "Noto Sans SC Variable", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif; }
 .rich-document[data-body-font="serif"] { font-family: "Noto Serif SC Variable", "Noto Serif CJK SC", Georgia, serif; }
 .rich-document[data-body-font="inter"] { font-family: "Inter Variable", "Noto Sans SC Variable", "Noto Sans CJK SC", sans-serif; }
+.rich-document[data-body-font="atkinson"] { font-family: "Atkinson Hyperlegible Next Variable", "Noto Sans SC Variable", "Noto Sans CJK SC", sans-serif; }
+.rich-document[data-body-font="source-serif"] { font-family: "Source Serif 4 Variable", "Noto Serif SC Variable", "Noto Serif CJK SC", Georgia, serif; }
 .rich-document[data-body-font="mono"] { font-family: "Maple Mono", "Noto Sans SC Variable", monospace; }
 
 /* Tables fit the body by default; only an explicit free-width table scrolls. */
@@ -186,3 +188,8 @@
 .table-horizontal-scroll::-moz-range-thumb { width: var(--scroll-thumb-width, 48px); height: 8px; border: 0; border-radius: 6px; background: #a8b0bd; }
 .table-horizontal-scroll:hover::-webkit-slider-thumb { background: #7c8797; }
 .table-horizontal-scroll:hover::-moz-range-thumb { background: #7c8797; }
+
+.document-editor:not(.paper-desk)[data-width="wide"] .rich-editor-content { max-width: 1680px; }
+.document-editor:not(.paper-desk)[data-width="full"] .rich-editor-content { max-width: none; }
+#document-width { align-self: center; width: auto; padding: 4px 22px 4px 7px; font-size: 11px; color: var(--muted); }
+@media (max-width: 900px) { #document-width { display: none; } }

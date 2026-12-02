@@ -1,5 +1,6 @@
 /* Reuse the existing controls; focus mode changes layout, never document nodes. */
 .focus-left-controls, .focus-title-slot, .focus-view-controls, .focus-tools-toggle { display: none; }
+.focus-mode .main-content { max-width: none; }
 .focus-mode .page-content { padding: 6px; }
 .focus-mode .editor-surface { border-radius: 12px; }
 .focus-mode .document-topline { height: 44px; min-height: 44px; padding: 0 16px; gap: 12px; }
@@ -27,6 +28,9 @@
 .focus-mode .document-editor[data-mode="read"][data-unsaved="false"] #save-content { display: none; }
 .focus-mode .document-editor .editor-toolbar { margin: 0 8px; min-height: 40px; padding: 3px 8px; }
 .focus-mode .rich-editor-content { padding-top: 18px; }
+@media (min-width: 901px) {
+ .focus-mode .document-editor:not(.paper-desk) .rich-editor-content { padding-inline: clamp(32px, 2.6vw, 60px); }
+}
 .focus-mode .rich-document .is-empty::before { content: none; }
 .focus-mode .outline-rail { padding-top: 16px; }
 @media(max-width:760px){

@@ -69,8 +69,9 @@ Press Escape during a column drag to cancel. Markdown export keeps the table
 text; use JSON/full archives to preserve widths and the fixed/free mode.
 
 Choose **字体** in the toolbar to set the whole document to **Noto Sans SC ·
-中文黑体**, **Noto Serif SC · 中文宋体**, **Inter · 英文界面**, **系统默认**, or
-**Maple Mono · 代码**. The choice applies in editing, reading and shared
+中文黑体**, **Noto Serif SC · 中文宋体**, **Inter · 英文界面**, **Atkinson Hyperlegible Next**, **Source Serif 4**,
+**系统默认**, or **Maple Mono · 代码**. Atkinson uses Noto Sans SC for Chinese
+glyphs, and Source Serif 4 uses Noto Serif SC. The choice applies in editing, reading and shared
 snapshots and supports undo/redo. It is stored with the native document,
 including local drafts, saved history and JSON/full archives; Markdown export
 does not carry document fonts. Code, formula faces and interface typography
@@ -139,6 +140,12 @@ terms such as `/code block`, `/yy cite` or `/待办 checkbox`. Exact labels and
 aliases rank first; matching ignores case and normalizes full-width input.
 Choose with the arrow keys and Enter, or click a result. Unmatched/cancelled
 queries remain ordinary document text.
+
+On screens wider than 900 px, choose **标准**, **宽栏** or **铺满** in the
+document header. Focus mode defaults to **宽栏**. The browser remembers the
+width separately for the regular and focus layouts. In documents with at
+least eight headings, search the outline and press Enter to jump to the first
+match.
 
 Code blocks use locally bundled Maple Mono NL with distinct light/dark palettes.
 Use the chevron to fold a block; its language, line count and first nonempty line
