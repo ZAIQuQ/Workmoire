@@ -9,6 +9,8 @@
 - 长文目录支持关键词筛选，按 Enter 跳到第一条匹配章节。
 - 编辑器复用未变更段落的行距状态，减少更新工具栏时的遍历。
 
+见[使用说明](docs/user-guide.md)。
+
 ### English
 
 - Focus mode defaults to a wider text column. Select standard, wide or full width, with separate preferences for regular and focus layouts.
