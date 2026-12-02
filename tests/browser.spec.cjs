@@ -412,6 +412,82 @@ test('Chinese composition commits before slash selection and exact labels rank f
  await setContent(page,'');await page.locator('.rich-document').click();await page.keyboard.insertText('／ＤＤＭ');await expect(menu.locator('[role="option"]').first()).toHaveAttribute('data-command-id','code');await page.keyboard.press('Escape');await expect(menu).toBeHidden();await expect(page.locator('.rich-document')).toContainText('／ＤＤＭ');
 });
 
+test('code highlighting coalesces typing and reuses unchanged blocks without changing history',async({page})=>{
+ await login(page);
+ await blank(page,'浏览器测试：长代码连续输入');
+ const source=Array.from({length:180},(_,i)=>'value_'+i+' = min(100, max(0, '+i+'))').join('\n');
+ await page.evaluate(source=>{
+  state.editor.tiptap.commands.setContent({type:'doc',content:[
+   {type:'codeBlock',attrs:{language:'python'},content:[{type:'text',text:source}]},
+   {type:'codeBlock',attrs:{language:'javascript'},content:[{type:'text',text:'const unchanged = 42;'}]},
+   {type:'paragraph',content:[{type:'text',text:'笔记正文'}]},
+  ]});
+ },source);
+ const blocks=page.locator('.native-code-block');
+ await expect(blocks.nth(1).locator('.hljs-keyword')).toHaveText('const');
+ await save(page);
+ const before=await page.evaluate(()=>({...state.editor.diagnostics.codeHighlighting}));
+ await page.evaluate(()=>{
+  const editor=state.editor.tiptap;
+  editor.commands.setTextSelection(editor.state.doc.firstChild.content.size+1);
+  editor.view.focus();
+ });
+ await page.keyboard.type(' # continuous typing stays responsive');
+ await expect.poll(()=>page.evaluate(()=>state.editor.diagnostics.codeHighlighting.blocks)).toBe(before.blocks+1);
+ await expect(blocks.first().locator('.hljs-comment')).toHaveText('# continuous typing stays responsive');
+ const after=await page.evaluate(()=>({...state.editor.diagnostics.codeHighlighting}));
+ expect(after.runs-before.runs).toBe(1);
+ await page.keyboard.press('Control+z');
+ await expect(blocks.first().locator('code')).toHaveText(source);
+ await expect.poll(()=>page.evaluate(()=>state.editor.diagnostics.codeHighlighting.runs)).toBeGreaterThan(after.runs);
+ await expect(blocks.first().locator('.hljs-comment')).toHaveCount(0);
+ await expect(page.locator('#save-state')).toHaveText('已保存');
+ const reused=await page.evaluate(()=>({...state.editor.diagnostics.codeHighlighting}));
+ expect(reused.blocks-after.blocks).toBeLessThanOrEqual(1);
+ await page.locator('.rich-document > p').last().click();
+ await page.keyboard.insertText('继续记录');
+ await expect.poll(()=>page.evaluate(()=>state.editor.diagnostics.codeHighlighting.runs)).toBeGreaterThan(reused.runs);
+ expect(await page.evaluate(()=>state.editor.diagnostics.codeHighlighting.blocks)).toBe(reused.blocks);
+});
+
+test('deferred code colors follow language changes, composition and removal',async({page})=>{
+ await login(page);
+ await blank(page,'浏览器测试：代码着色与输入法');
+ await setContent(page,'```python\nvalue = 1\n```\n\n正文');
+ const block=page.locator('.native-code-block');
+ await expect(block.locator('.hljs-number')).toHaveText('1');
+ await page.evaluate(()=>{
+  const editor=state.editor.tiptap;
+  editor.commands.setTextSelection(editor.state.doc.firstChild.content.size+1);
+  editor.view.focus();
+ });
+ const cdp=await page.context().newCDPSession(page);
+ const highlighted=await page.evaluate(()=>state.editor.diagnostics.codeHighlighting.blocks);
+ for(const text of ['qwe','qw','q']){
+  await cdp.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
+  await expect(block.locator('code')).toHaveText('value = 1'+text);
+ }
+ // Keep composition active beyond the highlighting delay.
+ await page.waitForTimeout(220);
+ expect(await page.evaluate(()=>state.editor.diagnostics.codeHighlighting.blocks)).toBe(highlighted);
+ await cdp.send('Input.insertText',{text:'去'});
+ await expect(block.locator('code')).toHaveText('value = 1去');
+ await expect.poll(()=>page.evaluate(()=>state.editor.diagnostics.codeHighlighting.blocks)).toBeGreaterThan(highlighted);
+ await block.locator('select').selectOption('javascript');
+ await expect(block.locator('select')).toHaveValue('javascript');
+ const nativeBefore=await native(page);
+ await expect.poll(()=>page.evaluate(()=>state.editor.diagnostics.codeHighlighting.blocks)).toBeGreaterThan(highlighted+1);
+ expect(await native(page)).toEqual(nativeBefore);
+ await page.evaluate(()=>state.editor.tiptap.commands.clearContent());
+ await expect(page.locator('.native-code-block')).toHaveCount(0);
+ await expect(page.locator('.rich-document [class*="hljs-"]')).toHaveCount(0);
+ await setContent(page,'```sql\nSELECT 1;\n```');
+ await page.locator('[data-mode="read"]').click();
+ await expect(page.locator('.native-code-block .hljs-keyword')).toHaveText('SELECT');
+ await page.evaluate(()=>openDocument(1,true));
+ await expect(page.locator('#edit-title')).toHaveValue('关于稀疏注意力的一点想法');
+});
+
 test('code folding saves its state while copy, Markdown and caret retain the full script',async({page})=>{
  await login(page);await blank(page,'浏览器测试：代码折叠');
  const source=Array.from({length:120},(_,i)=>'print("line '+i+'")').join('\n');

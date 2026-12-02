@@ -2,6 +2,18 @@
 
 版本遵循 [Semantic Versioning](https://semver.org/)。发布记录见 [GitHub Releases](https://github.com/ZAIQuQ/Workmoire/releases)。
 
+## [1.22.1] — 2026-12-03
+
+- 长代码块连续输入时延后刷新语法颜色，复用未改动代码块的高亮结果，减少输入卡顿。中文输入法组合期间等待候选确认后再刷新。
+- 代码块标题区只更新发生变化的行数与预览文字，保留折叠、复制、查找、撤销和自动保存行为。
+
+见[代码编辑性能说明](docs/code-block-design.md#editing-performance)。
+
+### English
+
+- Refresh syntax colors after a short typing pause and reuse highlights for unchanged code blocks. Wait for IME composition to finish before applying colors.
+- Update code header text only when its line count or preview changes. Preserve folding, copy, search, undo, and autosave behavior.
+
 ## [1.22.0] — 2026-12-03
 
 - 将鼠标移到表格左沿的行交界或上沿的列交界，点击「＋」即可在蓝线位置插入，支持首尾、合并单元格和横向滚动表格。插入可单独撤销。

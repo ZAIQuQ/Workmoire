@@ -1,15 +1,18 @@
-import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
+import {CodeBlock} from '@tiptap/extension-code-block';
 import {Selection, TextSelection} from '@tiptap/pm/state';
 import {closeHistory} from '@tiptap/pm/history';
 import {codeTheme,toggleCodeTheme,onCodeThemeChange} from './code-theme.js';
+import {codeHighlighting} from './code-highlighting.js';
 
 const languages=[['','纯文本'],['python','Python'],['javascript','JavaScript'],['cpp','C / C++'],['json','JSON'],['sql','SQL'],['bash','Shell'],['xml','HTML / XML'],['css','CSS'],['latex','LaTeX']];
 let nextId=0;
 export function createCodeBlocks({lowlight,copy}){
  const views=new Set();
+ const diagnostics={runs:0,blocks:0};
  const refresh=()=>views.forEach(view=>view.refresh());
  const unsubscribe=onCodeThemeChange(refresh);
- const extension=CodeBlockLowlight.extend({
+ const extension=CodeBlock.extend({
+  addProseMirrorPlugins(){return [...(this.parent?.()||[]),codeHighlighting(lowlight,diagnostics)];},
   addAttributes(){return {...this.parent?.(),collapsed:{
    default:false,
    parseHTML:element=>element.getAttribute('data-collapsed')==='true',
@@ -43,18 +46,20 @@ export function createCodeBlocks({lowlight,copy}){
      pre.hidden=hidden;
      if(!hidden){pre.scrollTop=scrollTop;pre.scrollLeft=scrollLeft;}
     }
-    preview.hidden=!hidden;dom.dataset.collapsed=String(hidden);fold.setAttribute('aria-expanded',String(!hidden));
+    preview.hidden=!hidden;if(dom.dataset.collapsed!==String(hidden))dom.dataset.collapsed=String(hidden);fold.setAttribute('aria-expanded',String(!hidden));
     const label=hidden?'展开代码':'折叠代码';fold.title=label;fold.setAttribute('aria-label',label);
     language.disabled=!editor.isEditable;
     const value=node.attrs.language||'';
     if(!Array.from(language.options).some(option=>option.value===value)){const option=document.createElement('option');option.value=value;option.textContent=value;language.append(option);}
-    language.value=value;
+    if(language.value!==value)language.value=value;
     const dark=codeTheme()==='dark',themeLabel=dark?'使用浅色代码配色':'使用深色代码配色';
     theme.title=themeLabel;theme.setAttribute('aria-label',themeLabel);theme.setAttribute('aria-pressed',String(dark));
     if(theme.dataset.theme!==codeTheme()){theme.innerHTML=window.WorkmoireIcons.render(dark?'sun':'moon');theme.dataset.theme=codeTheme();}
     if(previousText!==node.textContent){
-     previousText=node.textContent;count.textContent=(previousText.split('\n').length)+' 行';
-     preview.textContent=previousText.split('\n').find(line=>line.trim())?.trim().slice(0,200)||'空代码块';
+     previousText=node.textContent;
+     const lines=previousText.split('\n'),lineCount=lines.length+' 行',firstLine=lines.find(line=>line.trim())?.trim().slice(0,200)||'空代码块';
+     if(count.textContent!==lineCount)count.textContent=lineCount;
+     if(preview.textContent!==firstLine)preview.textContent=firstLine;
     }
    }
    function moveHiddenCaret(tr,pos){
@@ -100,6 +105,6 @@ export function createCodeBlocks({lowlight,copy}){
     destroy(){views.delete(controller);},
    };
   };},
- }).configure({lowlight,defaultLanguage:null,exitOnTripleEnter:true,exitOnArrowDown:true});
- return {extension,refresh,reveal:selection=>views.forEach(view=>view.reveal(selection)),destroy:unsubscribe};
+ }).configure({defaultLanguage:null,exitOnTripleEnter:true,exitOnArrowDown:true});
+ return {extension,diagnostics,refresh,reveal:selection=>views.forEach(view=>view.reveal(selection)),destroy:unsubscribe};
 }

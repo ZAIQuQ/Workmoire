@@ -60,3 +60,29 @@ boolean attributes, history restoration, and JSON/ZIP round trips. Synthetic
 visual reviews cover the whole editing page, both palettes and phone layouts.
 Font provenance, checksums and redistribution notices are recorded in
 [the asset inventory](../workspace/static/THIRD_PARTY_ASSETS.md).
+
+## Editing performance
+
+The December 2026 audit found that editing a code block invoked the upstream
+highlighter for every code block on each text change. Workmoire now maps the
+existing colors through edits, then refreshes them after a 160 ms typing pause.
+Unchanged native nodes reuse cached token spans. Composition defers the refresh
+until the input method has committed or cancelled its text. Highlight updates
+stay outside document content and undo history.
+
+The comparison used the released v1.22.0 editor bundle and the candidate bundle
+in the same Chromium environment. It inserted 37 characters with a 25 ms key
+interval at the end of Python code, under fourfold CPU throttling. Each row
+records one synthetic run. P95 measures from keydown to the second animation
+frame, and the typing duration includes the deliberate key intervals.
+
+| Synthetic document | Typing duration before / after | Input feedback P95 before / after |
+| --- | --- | --- |
+| One 600-line code block | 8.42 s / 4.36 s | 495 ms / 246 ms |
+| Ten 120-line code blocks | 11.54 s / 6.05 s | 593 ms / 268 ms |
+
+These measurements compare editing cost with all resources loaded. Browser
+layout of large highlighted blocks still contributes to the remaining delay.
+Regression tests exercise continuous typing, unchanged-block reuse, undo,
+language switching, native Chinese composition, node removal and read-only
+rendering, alongside existing folding, copying, search and sharing checks.
